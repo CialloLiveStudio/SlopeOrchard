@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+mod spring;
+pub use spring::{ConveyorCard, Master, CAULDRON, SONIC_RADIUS};
 mod crops;
 mod toys;
 pub use crops::FruitKind;
@@ -8,7 +10,7 @@ mod hellhound;
 mod levels;
 mod loadout;
 pub use hellhound::{Hellhound, HellhoundState, WildAction};
-pub use levels::{CompanionDef, LevelDef, LevelId, SpawnGroup, TameFightDef, WaveDef};
+pub use levels::{CompanionDef, LevelDef, LevelId, SpawnGroup, StageMode, TameFightDef, WaveDef};
 pub use loadout::PlantSource;
 pub mod balance;
 
@@ -209,6 +211,7 @@ pub struct Body {
     pub energy_ratio: f32,
     heavy_hits: u8,
     angled: bool,
+    harvested: bool,
     pub id: u32,
     pub kind: FruitKind,
     pub stage: Stage,
@@ -296,6 +299,8 @@ pub enum MonsterKind {
     /// The ElasticShield enemy, with a springy cap and exposed sides.
     Shield,
     WildHellhound,
+    JumpFrog,
+    FruitBee,
 }
 
 impl MonsterKind {
@@ -305,6 +310,8 @@ impl MonsterKind {
             Self::IronBoar => 9,
             Self::Shield => 6,
             Self::WildHellhound => 1,
+            Self::JumpFrog => 4,
+            Self::FruitBee => 3,
         }
     }
 
@@ -314,6 +321,8 @@ impl MonsterKind {
             Self::IronBoar => 10.,
             Self::Shield => 9.,
             Self::WildHellhound => 12.,
+            Self::JumpFrog => 8.,
+            Self::FruitBee => 7.,
         }
     }
 
@@ -323,12 +332,18 @@ impl MonsterKind {
             Self::IronBoar => 20.,
             Self::Shield => 24.,
             Self::WildHellhound => 48.,
+            Self::JumpFrog => 38.,
+            Self::FruitBee => 43.,
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Monster {
+    pub crouch: u8,
+    pub flying: bool,
+    pub gnawing: Option<usize>,
+    spoiled: u8,
     pub hungry: bool,
     pub dizzy: u32,
     lift: f32,
@@ -355,6 +370,7 @@ impl Monster {
         stats: &mut RunStats,
         events: &mut VecDeque<VfxEvent>,
     ) {
+        self.knock_down(events);
         let damage = if std::mem::take(&mut self.fragile) {
             let burst = (base * 2).min(self.hp);
             stats.assists.detonations += 1;
@@ -393,6 +409,12 @@ pub enum Phase {
 
 #[derive(Debug)]
 pub enum VfxEvent {
+    CauldronFeed(Point, Stage, u8, bool),
+    CauldronFull(Point),
+    FrogJump(Point),
+    BeeDown(Point),
+    FruitRuined(Point, FruitKind),
+    CardArrived(FruitKind),
     Synthesis(Point, FruitKind),
     StickyRoll(Point),
     StickyCatch(Point),
@@ -565,10 +587,16 @@ pub struct Orchard {
     pub baits: Vec<toys::Bait>,
     pub monsters: Vec<Monster>,
     pub events: VecDeque<VfxEvent>,
-    pub hellhound: Option<Hellhound>,
+    hellhound: Option<Hellhound>,
     pub companion_unlocked: bool,
     pub stats: RunStats,
-    pub lulucy: bool,
+    master: Option<Master>,
+    alchemy: bool,
+    sonic_waves: Vec<(Point, u8)>,
+    pub cauldron_fill: u8,
+    pub cards: Vec<ConveyorCard>,
+    dispatch_tick: u32,
+    dispatch_count: u32,
     reinforced: bool,
     level: &'static LevelDef,
     vines: [VineSway; SLOTS.len()],
@@ -587,6 +615,10 @@ impl Default for Orchard {
 
 impl Orchard {
     pub fn new(id: LevelId, seed: u64) -> Self {
+        Self::with_progress(id, seed, false)
+    }
+
+    pub fn with_progress(id: LevelId, seed: u64, alchemy: bool) -> Self {
         let level = LevelDef::load(id);
         let sandbox = id == LevelId::Sandbox;
         let mut slots = [None; SLOTS.len()];
@@ -625,7 +657,13 @@ impl Orchard {
                 .map(|config| Hellhound::companion(config.stamina)),
             companion_unlocked: level.companion_enabled,
             stats: RunStats::default(),
-            lulucy: matches!(id, LevelId::T5 | LevelId::Sandbox),
+            master: level.companion_enabled.then_some(Master::Hellhound),
+            alchemy,
+            sonic_waves: Vec::new(),
+            cauldron_fill: 0,
+            cards: Vec::new(),
+            dispatch_tick: 0,
+            dispatch_count: 0,
             reinforced: false,
             vines: [VineSway::default(); SLOTS.len()],
             seed,
@@ -647,7 +685,7 @@ impl Orchard {
     }
 
     pub fn sandbox(&mut self) {
-        *self = Self::new(LevelId::Sandbox, self.seed);
+        *self = Self::with_progress(LevelId::Sandbox, self.seed, self.alchemy);
     }
 
     pub fn level(&self) -> &'static LevelDef {
@@ -661,7 +699,7 @@ impl Orchard {
         let Some(next) = self.level.next_level() else {
             return false;
         };
-        *self = Self::new(next, self.seed);
+        *self = Self::with_progress(next, self.seed, self.alchemy);
         true
     }
 
@@ -789,10 +827,13 @@ impl Orchard {
         if !self.active() || !vx.is_finite() {
             return false;
         }
-        self.drop_fruit(slot, vx.clamp(-MAX_CUT_VX, MAX_CUT_VX))
+        self.harvest(slot, vx.clamp(-MAX_CUT_VX, MAX_CUT_VX), true)
     }
 
     pub fn click_cut(&mut self, point: Point) -> bool {
+        if self.active() && self.strike_chimes(point, point) {
+            return true;
+        }
         let slot = (0..SLOTS.len())
             .filter_map(|slot| {
                 let view = self.slot_snapshot(slot);
@@ -807,6 +848,7 @@ impl Orchard {
         if !self.active() || !vx.is_finite() {
             return 0;
         }
+        self.strike_chimes(from, to);
         let targets: [bool; SLOTS.len()] = std::array::from_fn(|slot| {
             let view = self.slot_snapshot(slot);
             view.cut_radius
@@ -820,6 +862,10 @@ impl Orchard {
     }
 
     fn drop_fruit(&mut self, slot: usize, vx: f32) -> bool {
+        self.harvest(slot, vx, false)
+    }
+
+    fn harvest(&mut self, slot: usize, vx: f32, intentional: bool) -> bool {
         if slot >= SLOTS.len() {
             return false;
         }
@@ -832,6 +878,7 @@ impl Orchard {
         let pos = Point::new(SLOTS[slot], TRELLIS_Y);
         let velocity = Point::new(vx, if vx == 0. { 0. } else { SWIPE_DROP_SPEED });
         let mut body = Body::new(self.id(), fruit.kind, fruit.stage(), pos, velocity);
+        body.harvested = intentional;
         if fruit.kind == FruitKind::TwinApple {
             body.kind = FruitKind::RedApple;
             let mut twin = body.clone();
@@ -852,7 +899,7 @@ impl Orchard {
         } else {
             self.bodies.push(body);
         }
-        self.slots[slot] = Some(SlotItem::Fruit(Fruit { age: 0, ..fruit }));
+        self.slots[slot] = (!self.conveyor()).then_some(SlotItem::Fruit(Fruit { age: 0, ..fruit }));
         for neighbor in [slot.wrapping_sub(1), slot + 1] {
             if neighbor < SLOTS.len() {
                 self.vines[neighbor].impulse(if neighbor < slot { -1.05 } else { 1.05 });
@@ -869,6 +916,30 @@ impl Orchard {
     pub fn trigger_home_run(&mut self, cursor: Point) -> bool {
         if !self.active() || self.protagonist.home_run_cooldown != 0 {
             return false;
+        }
+        if let Some(enemy) = self
+            .monsters
+            .iter_mut()
+            .filter(|m| m.hp > 0 && matches!(m.kind, MonsterKind::FruitBee | MonsterKind::JumpFrog))
+            .find(|m| m.pos.distance_squared(cursor) <= (m.kind.radius() + 3.).powi(2))
+        {
+            enemy.knock_down(&mut self.events);
+            enemy.dizzy = 180;
+            enemy.knockback += 125.;
+            let damage = enemy.hp.min(2);
+            enemy.hp -= damage;
+            self.events.push_back(VfxEvent::HomeRunDash {
+                from: self.protagonist.position(),
+                target: enemy.pos,
+            });
+            self.events
+                .push_back(VfxEvent::MonsterHit(enemy.pos, damage, false));
+            if enemy.hp == 0 {
+                self.events.push_back(VfxEvent::MonsterDie(enemy.pos));
+            }
+            self.protagonist.home_run_cooldown = HOME_RUN_COOLDOWN;
+            self.protagonist.invulnerability_ticks = HOME_RUN_IFRAMES;
+            return true;
         }
         let airborne = self
             .bodies
@@ -926,6 +997,8 @@ impl Orchard {
         });
         self.events
             .push_back(VfxEvent::ChimeRing(Point::new(SLOTS[slot], TRELLIS_Y)));
+        let origin = Point::new(SLOTS[slot], TRELLIS_Y);
+        self.sonic_waves.push((origin, 0));
         for (index, vine) in self.vines.iter_mut().enumerate() {
             let distance = index.abs_diff(slot);
             if distance > 0 {
@@ -1214,12 +1287,21 @@ impl Orchard {
             body.pos.x += body.velocity.x * DT;
             body.pos.y += body.velocity.y * DT;
         }
+        if self.catch_in_cauldron(body, old) {
+            return false;
+        }
         if body.pos.x > 503. || body.pos.x < -24. {
             return false;
         }
         if body.velocity.y < 0. && !body.home_run {
             self.hit_trellis(body, old);
-            return true;
+            if !self.monsters.iter().any(|m| {
+                matches!(m.kind, MonsterKind::FruitBee | MonsterKind::JumpFrog)
+                    && m.pos
+                        .within_segment(old, body.pos, radius + m.kind.radius())
+            }) {
+                return true;
+            }
         }
 
         if self.feed_companion(body, old) {
@@ -1239,7 +1321,7 @@ impl Orchard {
 
         for index in 0..self.monsters.len() {
             let monster = &mut self.monsters[index];
-            if monster.hp == 0 || body.hit.contains(&monster.id) {
+            if monster.hp == 0 || body.hit.contains(&monster.id) || monster.avoids_roll(body) {
                 continue;
             }
             let lid_contact = Self::shield_contact(body, old, monster);
@@ -1404,11 +1486,22 @@ impl Orchard {
     fn spawn(&mut self, kind: MonsterKind) {
         let x = SPAWN_X;
         let id = self.id();
-        let pos = Point::new(x, ground(x) - kind.radius());
+        let pos = Point::new(
+            x,
+            if kind == MonsterKind::FruitBee {
+                TRELLIS_Y + 4.
+            } else {
+                ground(x) - kind.radius()
+            },
+        );
         if kind == MonsterKind::WildHellhound {
             self.hellhound = self.level.tame_fight.map(|_| Hellhound::wild(pos));
         }
         self.monsters.push(Monster {
+            crouch: 0,
+            flying: kind == MonsterKind::FruitBee,
+            gnawing: None,
+            spoiled: 0,
             hungry: false,
             dizzy: 0,
             lift: 0.,
@@ -1498,6 +1591,10 @@ impl Orchard {
         for monster in &mut self.monsters {
             monster.stride += 1;
             monster.bite_cooldown = monster.bite_cooldown.saturating_sub(1);
+            if monster.flying {
+                monster.fly(&mut self.slots, &mut self.events);
+                continue;
+            }
             let old_x = monster.pos.x;
             let mut slowed = false;
             let mut oil = false;
@@ -1505,7 +1602,7 @@ impl Orchard {
             for zone in self
                 .juice_zones
                 .iter()
-                .filter(|z| (z.left..=z.right).contains(&old_x))
+                .filter(|z| monster.lift < 4. && (z.left..=z.right).contains(&old_x))
             {
                 match zone.kind {
                     Puddle::Juice => slippery = true,
@@ -1534,6 +1631,11 @@ impl Orchard {
                 continue;
             }
             if toys::approach_bait(monster, &mut self.baits, &mut self.events) {
+                continue;
+            }
+            if monster.kind == MonsterKind::JumpFrog
+                && monster.dodge_roll(&self.bodies, &mut self.events)
+            {
                 continue;
             }
             let slide = if slippery { 1.65 } else { 1. };
@@ -1609,6 +1711,7 @@ impl Orchard {
         } else {
             level.waves[self.wave - 1].spawns
         };
+        self.dispatch_card();
         self.spawn_due(groups);
         self.tick += 1;
         self.elapsed += 1;
@@ -1644,7 +1747,7 @@ impl Orchard {
         }
 
         self.update_barricades();
-        if self.lulucy && self.elapsed % 300 == 0 {
+        if self.master == Some(Master::Lulucy) && self.elapsed % 300 == 0 {
             for zone in &mut self.juice_zones {
                 if zone.kind != Puddle::Oil {
                     zone.kind = Puddle::Oil;
@@ -1654,6 +1757,7 @@ impl Orchard {
                 }
             }
         }
+        self.advance_sonic_waves();
         self.move_monsters();
         self.update_companion();
         let mut bodies = std::mem::take(&mut self.bodies).into_iter();
@@ -1730,6 +1834,7 @@ impl Orchard {
             }
         }
         if self.phase == Phase::Battle
+            && self.level.id != LevelId::T3
             && self.monsters.is_empty()
             && self.bodies.iter().all(|b| b.passengers.is_empty())
             && groups
@@ -1746,6 +1851,8 @@ impl Orchard {
 mod tests_v04;
 #[cfg(test)]
 mod tests_v041;
+#[cfg(test)]
+mod tests_v06;
 
 #[cfg(test)]
 mod tests {
@@ -1770,7 +1877,7 @@ mod tests {
     }
 
     pub(super) fn isolated_sandbox() -> Orchard {
-        let mut orchard = Orchard::new(LevelId::Sandbox, 0);
+        let mut orchard = Orchard::with_progress(LevelId::Sandbox, 0, true);
         orchard.set_hellhound(false);
         orchard.monsters.clear();
         orchard.spawned[0] = u32::MAX;

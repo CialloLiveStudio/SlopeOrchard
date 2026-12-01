@@ -12,6 +12,7 @@ const ACTION_PERIOD: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
+    RollOnly,
     OrchardMagnet,
     AppleRain,
     BubbleArcade,
@@ -24,10 +25,11 @@ pub enum Strategy {
 impl Strategy {
     pub fn name(self) -> &'static str {
         match self {
+            Self::RollOnly => "Roll-only + Hellhound",
             Self::Casual => "Casual",
             Self::Greedy => "Greedy",
             Self::OrchardMagnet => "Bait+Quake+Katamari",
-            Self::AppleRain => "Pinata+Hellhound",
+            Self::AppleRain => "Pinata+Quake+Hellhound",
             Self::BubbleArcade => "Bubble+Pinball+Lulucy",
             Self::CheeseAuditor(FruitKind::SlimeBerry) => "All-Berry",
             Self::Skilled => "Skilled",
@@ -45,7 +47,7 @@ pub struct Config {
     pub strategy: Strategy,
 }
 
-pub const CONFIGS: [Config; 13] = [
+pub const CONFIGS: [Config; 17] = [
     Config {
         level: LevelId::T1,
         strategy: Strategy::Casual,
@@ -83,19 +85,35 @@ pub const CONFIGS: [Config; 13] = [
         strategy: Strategy::CheeseAuditor(BounceMelon),
     },
     Config {
+        level: LevelId::T3,
+        strategy: Strategy::Casual,
+    },
+    Config {
+        level: LevelId::T3,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::T4,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::T4,
+        strategy: Strategy::OrchardMagnet,
+    },
+    Config {
+        level: LevelId::T4,
+        strategy: Strategy::RollOnly,
+    },
+    Config {
         level: LevelId::T5,
         strategy: Strategy::Skilled,
     },
     Config {
-        level: LevelId::T5,
-        strategy: Strategy::OrchardMagnet,
-    },
-    Config {
-        level: LevelId::T5,
+        level: LevelId::T4,
         strategy: Strategy::AppleRain,
     },
     Config {
-        level: LevelId::T5,
+        level: LevelId::T4,
         strategy: Strategy::BubbleArcade,
     },
 ];
@@ -115,6 +133,19 @@ pub struct Outcome {
 pub fn warnings(config: Config, win_rate: f32, hp: f32, shares: [(f32, f32); 4]) -> Vec<String> {
     let mut warnings = Vec::new();
     match (config.level, config.strategy) {
+        (LevelId::T4, Strategy::AppleRain | Strategy::BubbleArcade) => {
+            if win_rate < 90. || hp > 4.85 {
+                warnings.push(format!(
+                    "T4 hybrid target missed: {win_rate:.1}% at {hp:.2} HP"
+                ));
+            }
+        }
+        (LevelId::T3, Strategy::Casual) if win_rate < 90. => {
+            warnings.push("T3 Casual below 90%".into())
+        }
+        (LevelId::T3, Strategy::Skilled) if win_rate < 100. => {
+            warnings.push("T3 Skilled below 100%".into())
+        }
         (LevelId::T1, Strategy::Casual) if win_rate < 92. => {
             warnings.push(format!("T1 Casual win rate {win_rate:.1}% is below 92%"));
         }
@@ -179,16 +210,26 @@ impl Player {
 
     fn apply_loadout(&self, orchard: &mut Orchard) {
         use FruitKind::*;
+        if self.strategy == Strategy::BubbleArcade {
+            assert!(orchard.set_lulucy(true));
+        }
         let recipes: &[(usize, FruitKind)] = match self.strategy {
-            Strategy::OrchardMagnet => &[(2, Candy), (3, Quake), (4, Katamari)],
-            Strategy::AppleRain => &[(1, Pinata), (3, Pinata), (4, Pinata)],
-            Strategy::BubbleArcade => &[(2, Bubble), (3, Pinball), (4, Pinball)],
+            Strategy::OrchardMagnet => &[(2, Candy), (1, Quake), (4, Katamari)],
+            Strategy::AppleRain => &[(1, Pinata), (4, Quake)],
+            Strategy::BubbleArcade => &[(2, Bubble), (1, Pinball)],
             _ => &[],
         };
         for &(slot, recipe) in recipes {
             let (a, b) = recipe.parents().unwrap();
             assert!(orchard.equip_plant(slot, a));
             assert!(orchard.merge(crate::PlantSource::Seed(b), slot));
+        }
+        if self.strategy == Strategy::RollOnly {
+            for slot in 0..SLOTS.len() {
+                if matches!(orchard.slots[slot], Some(SlotItem::Fruit(_))) {
+                    assert!(orchard.equip_plant(slot, BowlingPumpkin));
+                }
+            }
         }
         if let Strategy::CheeseAuditor(kind) = self.strategy {
             for slot in 0..SLOTS.len() {
@@ -200,7 +241,38 @@ impl Player {
     }
 
     fn act(&mut self, orchard: &mut Orchard) {
+        if orchard.conveyor() {
+            if let Some(card) = orchard.cards.first().copied() {
+                if let Some(slot) = [4, 2, 5, 1, 0, 3]
+                    .into_iter()
+                    .find(|&i| orchard.slots[i].is_none())
+                {
+                    assert!(orchard.plant_card(card.id, slot));
+                }
+            }
+        }
+        if orchard.level.id == LevelId::T3 {
+            if let Some(SlotItem::Fruit(fruit)) = orchard.slots[2] {
+                if fruit.stage() == Stage::Giant
+                    || (self.strategy == Strategy::Casual
+                        && fruit.stage() == Stage::Mature
+                        && fruit.age >= fruit.mature_ticks() + 45)
+                {
+                    orchard.cut_fruit(2);
+                }
+            }
+        }
         match self.strategy {
+            Strategy::RollOnly => {
+                for (i, x) in SLOTS.into_iter().enumerate() {
+                    if matches!(orchard.slots[i],Some(SlotItem::Fruit(f)) if f.stage()!=Stage::Small)
+                        && orchard.monsters.iter().any(|m| m.pos.x > x + 45.)
+                        && !orchard.monsters.iter().any(|m| (m.pos.x - x).abs() < 35.)
+                    {
+                        orchard.cut_fruit(i);
+                    }
+                }
+            }
             Strategy::Casual => self.casual(orchard),
             Strategy::Greedy => self.greedy(orchard),
             Strategy::Skilled
@@ -314,6 +386,13 @@ impl Player {
     }
 
     fn skilled(&self, orchard: &mut Orchard) {
+        if let [last] = orchard.monsters.as_slice() {
+            if matches!(last.kind, MonsterKind::JumpFrog | MonsterKind::FruitBee)
+                && last.pos.x < 290.
+            {
+                orchard.trigger_home_run(last.pos);
+            }
+        }
         self.try_home_run(orchard, |monster| {
             matches!(monster.kind, IronBoar | Shield | WildHellhound) || monster.pos.x <= SLOTS[1]
         });
@@ -460,7 +539,8 @@ fn shot_value(orchard: &Orchard, fruit: Fruit, origin: Point, velocity: Point) -
 }
 
 pub fn run(config: Config, seed: u64) -> Outcome {
-    let mut orchard = Orchard::new(config.level, seed);
+    let alchemy = matches!(config.level, LevelId::T4 | LevelId::T5);
+    let mut orchard = Orchard::with_progress(config.level, seed, alchemy);
     let mut player = Player {
         strategy: config.strategy,
         random: seed ^ 0x6cedf7,
@@ -486,6 +566,7 @@ pub fn run(config: Config, seed: u64) -> Outcome {
         if tick % ACTION_PERIOD == 0 {
             player.act(&mut orchard);
         }
+        assert!(!(orchard.master() == Some(crate::Master::Lulucy) && orchard.hound().is_some()));
         orchard.step();
         orchard.events.clear();
     }

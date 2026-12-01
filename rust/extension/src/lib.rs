@@ -50,6 +50,8 @@ fn level_key(id: LevelId) -> &'static str {
     match id {
         LevelId::T1 => "t1",
         LevelId::T2 => "t2",
+        LevelId::T3 => "t3",
+        LevelId::T4 => "t4",
         LevelId::T5 => "t5",
         LevelId::Sandbox => "sandbox",
     }
@@ -57,8 +59,8 @@ fn level_key(id: LevelId) -> &'static str {
 
 fn hellhound_snapshot(orchard: &Orchard) -> Value {
     let sandbox_enabled =
-        (orchard.level().id == LevelId::Sandbox).then_some(orchard.hellhound.is_some());
-    let Some(dog) = orchard.hellhound else {
+        (orchard.level().id == LevelId::Sandbox).then_some(orchard.hound().is_some());
+    let Some(dog) = orchard.hound() else {
         return json!({"present": false, "sandbox_enabled": sandbox_enabled});
     };
     let (mode, state, wild_hp, wild_max_hp, nap_ticks_left) = match dog.state {
@@ -209,21 +211,32 @@ impl OrchardBridge {
 
     #[func]
     fn start_level(&mut self, id: GString) -> bool {
+        self.start_campaign_level(id, self.orchard.grafting_unlocked())
+    }
+
+    #[func]
+    fn start_campaign_level(&mut self, id: GString, alchemy: bool) -> bool {
         let id = match id.to_string().as_str() {
             "t1" => LevelId::T1,
             "t2" => LevelId::T2,
+            "t3" => LevelId::T3,
+            "t4" => LevelId::T4,
             "t5" => LevelId::T5,
             "sandbox" => LevelId::Sandbox,
             _ => return false,
         };
-        self.orchard = Orchard::new(id, 0);
+        if matches!(id, LevelId::T4 | LevelId::T5) && !alchemy {
+            return false;
+        }
+        self.orchard = Orchard::with_progress(id, 0, alchemy);
         self.debt = 0.0;
         true
     }
 
     #[func]
     fn reset_run(&mut self) {
-        self.orchard = Orchard::new(self.orchard.level().id, 0);
+        self.orchard =
+            Orchard::with_progress(self.orchard.level().id, 0, self.orchard.grafting_unlocked());
         self.debt = 0.0;
     }
 
@@ -231,6 +244,22 @@ impl OrchardBridge {
     fn start_sandbox(&mut self) {
         self.orchard.sandbox();
         self.debt = 0.0;
+    }
+
+    #[func]
+    fn plant_card(&mut self, id: u32, slot: i32) -> bool {
+        self.orchard.plant_card(id, slot as usize)
+    }
+
+    #[func]
+    fn preview_card(&self, id: u32, slot: i32) -> GString {
+        json!(self
+            .orchard
+            .card_recipe(id, slot as usize)
+            .map(|k| json!({"kind":k as u8,"name":k.name()})))
+        .to_string()
+        .as_str()
+        .into()
     }
 
     #[func]
@@ -274,7 +303,7 @@ impl OrchardBridge {
             .map(|monster| {
                 json!({
                     "id": monster.id, "kind": monster.kind as u8, "hp": monster.hp, "fragile": monster.fragile,
-                    "hungry":monster.hungry, "dizzy":monster.dizzy, "max_hp": monster.kind.hp(), "lid_hp": monster.lid_hp, "pos": point(monster.pos),
+                    "flying":monster.flying, "crouch":monster.crouch, "gnawing":monster.gnawing, "hungry":monster.hungry, "dizzy":monster.dizzy, "max_hp": monster.kind.hp(), "lid_hp": monster.lid_hp, "pos": point(monster.pos),
                 })
             })
             .collect();
@@ -296,9 +325,14 @@ impl OrchardBridge {
             },
             "preview": preview, "can_configure": orchard.can_configure(),
             "plant_limit": orchard.plant_limit(), "next_level": level.next_level().map(level_key),
-            "available_plants": level.available_plants.iter().map(|k| *k as u8).collect::<Vec<_>>(),
-            "grafting": orchard.grafting_unlocked(), "lulucy": orchard.lulucy,
-            "companion_slots": if orchard.grafting_unlocked() {2} else {usize::from(level.companion.is_some())},
+            "available_plants": orchard.available_plants().iter().map(|k| *k as u8).collect::<Vec<_>>(),
+            "grafting": orchard.grafting_unlocked(), "lulucy": orchard.master() == Some(slope_orchard_core::Master::Lulucy),
+             "master":orchard.master().map(|m| match m {slope_orchard_core::Master::Hellhound => "Hellhound", slope_orchard_core::Master::Lulucy => "Lulucy"}),
+            "stage_mode":if orchard.conveyor() {"Conveyor"} else {"StandardPrep"},
+            "companion_slots": usize::from(level.companion.is_some()), "can_select_master": orchard.can_select_master(),
+            "can_deploy_lulucy": orchard.can_deploy_lulucy(), "conveyor": orchard.conveyor(),
+            "cauldron": (level.id == LevelId::T3).then(||json!({"pos":point(slope_orchard_core::CAULDRON),"fill":orchard.cauldron_fill})),
+            "cards":orchard.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind as u8,"age":c.age})).collect::<Vec<_>>(),
             "level_id": level_key(state.level), "level_name": level.display_name,
             "wave": state.wave, "wave_count": level.waves.len(),
             "phase": state.phase as u8, "unlocked_slots": state.unlocked_slots,
@@ -339,6 +373,14 @@ impl OrchardBridge {
             .events
             .drain(..)
             .map(|event| match event {
+                VfxEvent::CauldronFeed(p, s, gain, bat) => {
+                    json!(["brew", point(p), s as u8, gain, bat])
+                }
+                VfxEvent::CauldronFull(p) => json!(["capture", point(p)]),
+                VfxEvent::FrogJump(p) => json!(["croak", point(p)]),
+                VfxEvent::BeeDown(p) => json!(["bee_down", point(p)]),
+                VfxEvent::FruitRuined(p, k) => json!(["ruined", point(p), k as u8]),
+                VfxEvent::CardArrived(k) => json!(["card", [0, 0], k as u8]),
                 VfxEvent::Synthesis(p, fruit) => json!(["synthesis", point(p), fruit as u8]),
                 VfxEvent::StickyRoll(p) => json!(["sticky_roll", point(p)]),
                 VfxEvent::StickyCatch(p) => json!(["sticky_catch", point(p)]),
@@ -366,7 +408,9 @@ impl OrchardBridge {
                 VfxEvent::MonsterDie(pos) => json!(["die", point(pos)]),
                 VfxEvent::MelonBounce(pos) => json!(["bounce", point(pos)]),
                 VfxEvent::TrellisKnock(pos) => json!(["knock", point(pos)]),
-                VfxEvent::ChimeRing(pos) => json!(["ring", point(pos)]),
+                VfxEvent::ChimeRing(pos) => {
+                    json!(["ring", point(pos), slope_orchard_core::SONIC_RADIUS])
+                }
                 VfxEvent::PumpkinBowl(pos) => json!(["bowl", point(pos)]),
                 VfxEvent::BarricadeBite(pos) => json!(["bite", point(pos)]),
                 VfxEvent::PumpkinRot(pos) => json!(["rot", point(pos)]),
@@ -385,7 +429,13 @@ impl OrchardBridge {
                     combo_bounces,
                     monster_hit,
                 } => {
-                    json!(["combo_bounces", point(pos), combo_bounces, monster_hit, kind as u8])
+                    json!([
+                        "combo_bounces",
+                        point(pos),
+                        combo_bounces,
+                        monster_hit,
+                        kind as u8
+                    ])
                 }
                 VfxEvent::TameProgress(pos, progress, max) => {
                     json!(["tame_progress", point(pos), max - progress, max])

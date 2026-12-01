@@ -56,7 +56,7 @@ func _run() -> void:
 	game.shell.buttons.stages.pressed.emit()
 	game.shell.buttons.test.pressed.emit()
 	game.shell.buttons.other.pressed.emit()
-	_check(game.shell.page == "Almanac" and game.save.entries.size() == 16 and game.save.data.fruits.size() == 4, "Default collection")
+	_check(game.shell.page == "Almanac" and game.save.entries.size() == 16 and game.save.data.fruits.size() == 3, "Default collection")
 	game.shell.buttons.other.pressed.emit()
 	game.shell.buttons.t1.pressed.emit()
 	_check(game.model.stage == "Prep" and game.model.level_id == "t1", "Initial formal Prep")
@@ -65,6 +65,7 @@ func _run() -> void:
 	_check_campaign(game)
 	_check_grafts(game)
 	await _check_live_cargo(game)
+	_check_belt(game)
 	_check_defeat(game)
 	game._toggle_mute()
 	_check(not game.audio.muted, "Audio control")
@@ -72,7 +73,7 @@ func _run() -> void:
 	game.queue_free()
 	await create_timer(0.15).timeout
 	if failures == 0:
-		print("Slope Orchard v0.5.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, companions and audio.")
+		print("Slope Orchard v0.6.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, companions and audio.")
 	quit(0 if failures == 0 else 1)
 
 func _check_disk_save() -> void:
@@ -225,11 +226,23 @@ func _check_campaign(game: Node) -> void:
 		_check(game.model.phase == game.VICTORY, "Campaign victory in " + level)
 		_check(game.save.data.clears.get(level,0) == game.model.protagonist.hp, "Best hearts in " + level)
 		game.next_button.pressed.emit()
-	_check(granted and game.model.level_id == "t5" and game.model.stage == "Prep", "T2 to T5 Prep")
+	_check(granted and game.model.level_id == "t3" and not game.model.grafting, "T2 to T3 cauldron")
+	game.next_button.pressed.emit()
+	for frame in 160:
+		bridge.advance(0.2)
+		var state := _state(bridge)
+		if state.phase == game.VICTORY:
+			break
+		if state.slots[2].stage == 2:
+			bridge.cut_fruit(2)
+	game._refresh_model()
+	_check(game.model.cauldron.fill == 100 and game.save.collected(15) and game.save.collected(3), "Cauldron unlocks")
+	game.next_button.pressed.emit()
+	_check(game.model.level_id == "t4" and game.model.grafting,"T4 crafting unlock")
 
 func _check_grafts(game: Node) -> void:
 	var recipes := [[0,0,4],[1,1,5],[2,2,6],[3,3,7],[2,3,8],[0,2,9],[1,2,10],[1,3,11],[0,1,12],[0,3,13]]
-	for mode in ["t5", "sandbox"]:
+	for mode in ["t4", "sandbox"]:
 		game._restart(mode)
 		for recipe in recipes:
 			var expected: int = recipe[2]
@@ -258,7 +271,7 @@ func _check_grafts(game: Node) -> void:
 				_check(int(game.model.slots[1].kind) in [a,b], "Right-click split failed")
 				_drag(game, target,seed,button)
 				_check(game.model.slots[1] == null, "Return to seed tray failed")
-	game._restart("t5")
+	game._restart("t4")
 	var donor: Vector2 = game._fruit_center(1)
 	var base: Vector2 = game._fruit_center(2)
 	_drag(game,donor,base,MOUSE_BUTTON_LEFT)
@@ -266,7 +279,7 @@ func _check_grafts(game: Node) -> void:
 	_drag(game,base,donor,MOUSE_BUTTON_LEFT,true)
 	_check(game.model.slots[1].kind == 11 and game.model.slots[2].kind == 0, "Shift drag swap")
 	game.lulucy_button.pressed.emit()
-	_check(not game.model.lulucy and game.model.hellhound.present, "Independent Lulucy toggle")
+	_check(game.model.lulucy and not game.model.hellhound.present, "Exclusive Lulucy selection")
 	game.next_button.pressed.emit()
 	_check(not game.companion_button.visible and not game.lulucy_button.visible and game.home_button.visible, "Battle controls locked")
 	_check(not game.bridge.swap_plants(1, 2) and not game.bridge.graft_plants(1, 2)
@@ -275,7 +288,8 @@ func _check_grafts(game: Node) -> void:
 	_drag(game, donor, base, MOUSE_BUTTON_LEFT, true)
 	_check(game.model.slots[1].kind == 11, "Battle drag moved a hybrid")
 	var records: Dictionary = game.save.data.clears.duplicate()
-	game.start_stage("t5",true)
+	game.start_stage("t4",true)
+	game.lulucy_button.pressed.emit()
 	game.next_button.pressed.emit()
 	var tiers := {}
 	var oil := false
@@ -286,7 +300,7 @@ func _check_grafts(game: Node) -> void:
 			break
 		for slot in state.slots.size():
 			var fruit = state.slots[slot]
-			if fruit != null and fruit.stage > 0 and state.monsters.any(func(m): return absf(m.pos[0] - state.slot_x[slot] - 10) < 24):
+			if fruit != null and fruit.type == "fruit" and fruit.stage > 0 and state.monsters.any(func(m): return absf(m.pos[0] - state.slot_x[slot] - 10) < 24):
 				game.bridge.cut_fruit(slot)
 		game.bridge.advance(0.1)
 		var events := _events(game.bridge)
@@ -296,12 +310,12 @@ func _check_grafts(game: Node) -> void:
 			if body.kind == 1:
 				tiers["spent" if body.near_shatter else ("fresh" if body.energy_ratio == 1.0 else "cracked")] = true
 	game._refresh_model()
-	_check(game.model.phase == game.VICTORY, "T5 showcase victory")
+	_check(game.model.stage == "Result", "Mixed wave practice finished")
 	_check(game.save.data.clears == records, "Practice victory modified the campaign")
-	_check(oil and burst and tiers.size() == 3, "T5 oil burst and all three melon snapshot tiers")
+	_check(oil and burst and tiers.size() == 3, "T4 oil burst and all three melon snapshot tiers")
 	game._restart("sandbox")
 	game.companion_button.pressed.emit()
-	_check(game.model.lulucy and not game.model.hellhound.present, "Sandbox independent companions")
+	_check(not game.model.lulucy and not game.model.hellhound.present, "Sandbox empty master slot")
 func _check_live_cargo(game: Node) -> void:
 	for recipe in [[2,3,8],[1,3,11]]:
 		game._restart("sandbox")
@@ -330,6 +344,25 @@ func _check_live_cargo(game: Node) -> void:
 				break
 		_check(carried, "Missing live passenger for recipe %d" % recipe[2])
 
+func _check_belt(game: Node) -> void:
+	game.start_stage("t5",true)
+	_check(game.model.conveyor and not game.model.can_configure and not game.bridge.equip_plant(1,0),"Conveyor has master-only setup")
+	game.lulucy_button.pressed.emit()
+	game.next_button.pressed.emit()
+	for i in 8:
+		game.bridge.advance(0.25)
+	game._refresh_model()
+	var card: Dictionary = game.model.cards[0]
+	var count: int = game.model.cards.size()
+	var at: Vector2 = game._card_rect(0,card.age).get_center()
+	_drag(game,at,Vector2(50,150),MOUSE_BUTTON_LEFT)
+	_check(game.model.cards.size()==count,"Invalid belt drop consumed card")
+	_drag(game,at,game._fruit_center(2),MOUSE_BUTTON_LEFT)
+	_check(game.model.slots[2].kind==card.kind and game.model.cards.size()==count-1,"Belt card planting")
+	_mouse_button(game,game._fruit_center(2),MOUSE_BUTTON_LEFT,true)
+	_check(game.swiping and game.dragged_item<0,"Battle vine started planting drag")
+	_mouse_button(game,game._fruit_center(2),MOUSE_BUTTON_LEFT,false)
+
 func _check_defeat(game: Node) -> void:
 	game._restart("t2")
 	game.companion_button.pressed.emit()
@@ -350,4 +383,4 @@ func _check_defeat(game: Node) -> void:
 		else:
 			game.retry_button.pressed.emit()
 		_check(game.model.stage == ("Battle" if direct else "Prep") and game.model.slots[0].kind == 1
-			and game.model.protagonist.hp == 5 and not game.model.hellhound.present, "Retry restores chosen setup")
+			and game.model.protagonist.hp == 5 and game.model.hellhound.present, "Retry restores chosen setup")

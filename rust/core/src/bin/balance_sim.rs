@@ -74,7 +74,10 @@ fn report(config: Config, outcomes: &[Outcome]) -> (f32, usize) {
     println!(
         "{:?} | {:11} | {:6.1}% | {:11.2} | {:>16} | {:>21} | {:>11} | {:>11} | {:>11} | {:>11} | {:>11} | {:?}",
         config.level,
-        config.strategy.name(),
+        match (config.level, config.strategy) {
+            (LevelId::T4, Strategy::Skilled) => "Skilled base fruit",
+            _ => config.strategy.name(),
+        },
         win_rate,
         hp,
         first_damage_time,
@@ -103,7 +106,7 @@ fn report(config: Config, outcomes: &[Outcome]) -> (f32, usize) {
     {
         issues.push("Simulation timed out".into());
     }
-    if config.level == LevelId::T5 && (assists[4] == 0 || assists[5] == 0) {
+    if config.strategy == Strategy::BubbleArcade && (assists[4] == 0 || assists[5] == 0) {
         issues.push("No fragile oil burst contribution".into());
     }
     let examples = outcomes
@@ -126,17 +129,36 @@ fn main() {
         "SlopeOrchard balance | {SEED_COUNT} seeds per config (0–{})",
         SEED_COUNT - 1
     );
-    println!("Damage/kill columns are percent. First damage is to the protagonist (number of affected runs).");
+    println!("Damage/kill columns are percent. First damage is to the protagonist (number of affected runs). T4 named hybrid loadouts use Skilled controls.");
     println!("Lv | Strategy    | WinRate | AvgRemainHP | AvgFirstDmgTime  | MaxConcurrentMonsters |   Apple D/K |   Melon D/K | Pumpkin D/K |    Berry D/K | Hybrid D/K | Assists [shoves, pumpkin headers, melon headers, zoomies, detonations, bonus HP]");
     let mut mixed_hp = 0.;
     let mut pumpkin_hp = 0.;
     let mut violations = 0;
+    let mut roll_wins = 0.;
+    let mut hybrid_min = 100_f32;
     for config in CONFIGS {
         let outcomes = (0..SEED_COUNT)
             .map(|seed| run(config, seed))
             .collect::<Vec<_>>();
         let (hp, issues) = report(config, &outcomes);
         violations += issues;
+        if config.level == LevelId::T4 {
+            let rate = percent(
+                outcomes
+                    .iter()
+                    .filter(|o| o.phase == Phase::Victory)
+                    .count() as u32,
+                SEED_COUNT as u32,
+            );
+            if config.strategy == Strategy::RollOnly {
+                roll_wins = rate;
+            } else if matches!(
+                config.strategy,
+                Strategy::AppleRain | Strategy::BubbleArcade
+            ) {
+                hybrid_min = hybrid_min.min(rate);
+            }
+        }
         if config.level == LevelId::T2 {
             match config.strategy {
                 Strategy::Skilled => mixed_hp = hp,
@@ -147,6 +169,10 @@ fn main() {
     }
     if mixed_hp - pumpkin_hp < 1.0 {
         println!("   [WARN] T2 All-Pumpkin must finish at least 1 HP below mixed Skilled");
+        violations += 1;
+    }
+    if hybrid_min - roll_wins < 20. {
+        println!("   [WARN] T4 hybrid advantage below 20 percentage points");
         violations += 1;
     }
     if violations != 0 {

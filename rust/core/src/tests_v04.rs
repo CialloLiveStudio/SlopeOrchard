@@ -7,7 +7,7 @@ const CROPS: [FruitKind; 4] = [RedApple, BounceMelon, BowlingPumpkin, SlimeBerry
 #[test]
 fn prep_battle_result_and_retries_enforce_command_permissions() {
     for direct in [false, true] {
-        let mut game = Orchard::new(LevelId::T5, 19);
+        let mut game = Orchard::with_progress(LevelId::T4, 19, true);
         for _ in 0..500 {
             game.step();
         }
@@ -17,8 +17,8 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
         );
         assert!(!game.cut_fruit(1));
         assert!(game.graft_plants(1, 2));
-        assert!(game.set_hellhound(false));
-        assert!(game.set_lulucy(false));
+        assert!(!game.set_hellhound(false));
+        assert!(game.set_lulucy(true));
         assert!(game.swap_plants(2, 1));
         assert!(game.start_battle());
         assert!(!game.start_battle() && !game.retry(true));
@@ -45,10 +45,20 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
                 age: 0
             }))
         ));
-        assert!(game.hellhound.is_none() && !game.lulucy && game.monsters.is_empty());
+        assert!(
+            game.hellhound.is_none()
+                && game.master() == Some(Master::Lulucy)
+                && game.monsters.is_empty()
+        );
     }
     let mut game = Orchard::default();
-    for id in [LevelId::T1, LevelId::T2, LevelId::T5] {
+    for id in [
+        LevelId::T1,
+        LevelId::T2,
+        LevelId::T3,
+        LevelId::T4,
+        LevelId::T5,
+    ] {
         assert_eq!((game.level.id, game.phase), (id, Phase::Prep));
         assert!(game.start_battle());
         game.wave = game.level.waves.len();
@@ -131,6 +141,7 @@ fn every_fruit_even_green_detonates_oil_once_and_bonus_belongs_to_fruit() {
             let mut game = isolated_sandbox();
             game.slots.fill(None);
             game.place_monster(MonsterKind::IronBoar, 250.);
+            assert!(game.set_lulucy(true));
             game.juice_zones.push(JuiceZone {
                 kind: Puddle::Juice,
                 left: 200.,

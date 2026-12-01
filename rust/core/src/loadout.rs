@@ -8,11 +8,11 @@ pub enum PlantSource {
 
 impl Orchard {
     pub fn can_configure(&self) -> bool {
-        matches!(self.phase, Phase::Prep | Phase::Sandbox)
+        self.can_select_master() && !self.conveyor()
     }
 
     pub fn grafting_unlocked(&self) -> bool {
-        matches!(self.level.id, LevelId::T5 | LevelId::Sandbox)
+        self.alchemy
     }
 
     pub fn start_battle(&mut self) -> bool {
@@ -27,18 +27,21 @@ impl Orchard {
         if self.phase != Phase::Defeat {
             return false;
         }
-        let mut fresh = Self::new(self.level.id, self.seed);
-        fresh.slots = self.slots.map(|item| {
-            item.map(|mut item| {
-                if let SlotItem::Fruit(ref mut fruit) = item {
-                    fruit.age = 0;
-                }
-                item
-            })
-        });
-        fresh.reinforced = self.reinforced;
-        fresh.set_hellhound(self.hellhound.is_some());
-        fresh.lulucy = self.lulucy;
+        let mut fresh = Self::with_progress(self.level.id, self.seed, self.alchemy);
+        if !self.conveyor() {
+            fresh.slots = self.slots.map(|item| {
+                item.map(|mut item| {
+                    if let SlotItem::Fruit(ref mut fruit) = item {
+                        fruit.age = 0;
+                    }
+                    item
+                })
+            });
+            fresh.reinforced = self.reinforced;
+        }
+        if self.master == Some(crate::Master::Lulucy) {
+            fresh.set_lulucy(true);
+        }
         if direct {
             fresh.start_battle();
         }
@@ -50,23 +53,33 @@ impl Orchard {
         let Some(config) = self.level.companion else {
             return false;
         };
-        if !self.can_configure() {
+        if !self.can_select_master() || (!enabled && self.level.id != LevelId::Sandbox) {
             return false;
         }
         if enabled {
+            self.master = Some(crate::Master::Hellhound);
             self.hellhound
                 .get_or_insert_with(|| Hellhound::companion(config.stamina));
-        } else {
+        } else if self.master == Some(crate::Master::Hellhound) {
+            self.master = None;
             self.hellhound = None;
         }
         true
     }
 
     pub fn set_lulucy(&mut self, enabled: bool) -> bool {
-        if !self.can_configure() || !self.grafting_unlocked() {
+        if !self.can_select_master()
+            || !self.can_deploy_lulucy()
+            || (!enabled && self.level.id != LevelId::Sandbox)
+        {
             return false;
         }
-        self.lulucy = enabled;
+        if enabled {
+            self.master = Some(crate::Master::Lulucy);
+            self.hellhound = None;
+        } else if self.master == Some(crate::Master::Lulucy) {
+            self.master = None;
+        }
         true
     }
 
@@ -75,12 +88,13 @@ impl Orchard {
             SLOTS.len()
         } else {
             self.level.initial_plants.len()
+                + usize::from(self.level.initial_chime_slot.is_some())
                 + usize::from(self.reinforced || self.phase == Phase::Reinforcement)
         }
     }
 
     pub fn equip_plant(&mut self, slot: usize, kind: FruitKind) -> bool {
-        if slot >= SLOTS.len() || !self.level.available_plants.contains(&kind) {
+        if slot >= SLOTS.len() || !self.available_plants().contains(&kind) {
             return false;
         }
         if self.phase == Phase::Reinforcement {
@@ -154,7 +168,7 @@ impl Orchard {
             return None;
         };
         let donor = match source {
-            PlantSource::Seed(k) if self.level.available_plants.contains(&k) => k,
+            PlantSource::Seed(k) if self.available_plants().contains(&k) => k,
             PlantSource::Slot(from) if from != to => {
                 let item = if from < SLOTS.len() {
                     self.slots[from]?

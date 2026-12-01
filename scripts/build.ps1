@@ -21,8 +21,13 @@ try {
     Write-Output $version
     Invoke-Checked $cargo @("+$Toolchain", "build", "--release", "--locked", "-p", "slope-orchard-extension")
     Copy-Item "target/release/slope_orchard_extension.dll" "godot/native/slope_orchard_extension.dll" -Force
+    # Keep editor settings and the disk-save probe local to this build.
+    $previousAppData = $env:APPDATA
+    $env:APPDATA = (New-Item -ItemType Directory -Force (Join-Path $root "target/godot-appdata")).FullName
     Invoke-Checked $console @("--headless", "--path", $project, "--import", "--quit")
     Invoke-Checked $console @("--headless", "--path", $project, "--script", "res://scripts/probe.gd")
+    Invoke-Checked $console @("--path", $project, "--audio-driver", "Dummy", "--resolution", "480x270", "--fixed-fps", "30", "--script", "res://scripts/showcase.gd")
 } finally {
+    if ($previousAppData) { $env:APPDATA = $previousAppData }
     Pop-Location
 }

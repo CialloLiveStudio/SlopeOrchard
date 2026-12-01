@@ -9,6 +9,7 @@ impl Body {
             pos,
             velocity,
             angled: velocity.x != 0.,
+            harvested: false,
             energy_ratio: 1.,
             heavy_hits: 0,
             bounces: 0,
@@ -50,6 +51,7 @@ pub(super) fn approach_bait(
         return false;
     };
     monster.hungry = true;
+    monster.crouch = 0;
     // Stable offsets give each diner a place around the fruit.
     let seat = bait.pos.x + (monster.id % 5) as f32 * 3. - 6.;
     let dx = seat - x;
@@ -97,10 +99,11 @@ impl Orchard {
         self.events.push_back(VfxEvent::AppleRain(shell.pos));
     }
 
-    fn pop_toy(&mut self, body: &mut Body) -> bool {
+    pub(super) fn pop_toy(&mut self, body: &mut Body) -> bool {
         let giant = body.stage == Stage::Giant;
         self.slime_pool(body.pos.x, if giant { 58. } else { 40. });
         for (i, mut monster) in body.passengers.drain(..).enumerate() {
+            monster.knock_down(&mut self.events);
             monster.pos.x = body.pos.x.clamp(CHIEF_X + 2., SPAWN_X);
             monster.lift = (ground(monster.pos.x) - monster.kind.radius() - body.pos.y).max(2.);
             monster.pos.y = ground(monster.pos.x) - monster.kind.radius() - monster.lift;
@@ -140,6 +143,10 @@ impl Orchard {
                     VfxEvent::ShieldLidDent(m.pos, m.lid_hp)
                 });
             }
+            if m.kind == MonsterKind::JumpFrog {
+                m.crouch = 0;
+                m.dizzy = 165;
+            }
             m.vertical_speed = launch;
             m.knockback += 38.;
             m.hit_by_fruit(body, damage, &mut self.stats, &mut self.events);
@@ -147,7 +154,8 @@ impl Orchard {
     }
 
     fn toy_contact(&self, body: &Body, old: Point, m: &Monster) -> bool {
-        m.hp > 0
+        !m.avoids_roll(body)
+            && m.hp > 0
             && m.kind != MonsterKind::WildHellhound
             && !body.hit.contains(&m.id)
             && m.pos
@@ -236,6 +244,9 @@ impl Orchard {
             if body.velocity.y < 0. {
                 self.hit_trellis(body, old);
             }
+        }
+        if self.catch_in_cauldron(body, old) {
+            return false;
         }
         if body.pos.x > 503. || body.pos.x < -24. {
             if body.kind == Katamari {

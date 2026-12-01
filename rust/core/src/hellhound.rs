@@ -152,6 +152,7 @@ impl Orchard {
             .push_back(VfxEvent::TameProgress(pos, dog.tame_progress, dog.tame_max));
         if dog.tame_progress == dog.tame_max {
             dog.state = HellhoundState::Tamed;
+            self.master = Some(crate::Master::Hellhound);
             dog.wild_pause_ticks = 0;
             self.companion_unlocked = true;
             self.phase = crate::Phase::Victory;
@@ -227,7 +228,10 @@ impl Orchard {
             let end = (dog.pos.x + 670. * DT).min(dog.zoom_end);
             let path = dog.pos.x - 10. ..=end + 10.;
             for monster in &mut self.monsters {
-                if path.contains(&monster.pos.x) && monster.last_zoom != self.stats.assists.zoomies
+                if !monster.flying
+                    && monster.lift < 12.
+                    && path.contains(&monster.pos.x)
+                    && monster.last_zoom != self.stats.assists.zoomies
                 {
                     monster.knockback = config.knockback * 1.6;
                     monster.last_zoom = self.stats.assists.zoomies;

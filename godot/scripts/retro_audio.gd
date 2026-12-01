@@ -22,6 +22,8 @@ var unlocked := not OS.has_feature("web")
 
 func _ready() -> void:
 	sounds = {
+		"croak": _sample(0.17,172.0,68.0,0.19,true),
+		"card": _sample(0.055,470.0,630.0,0.02),
 		"synthesis": _sample(0.21, 830.0, 1660.0, 0.0, true),
 		"quake": _sample(0.24, 115.0, 37.0, 0.32),
 		"pop": _sample(0.095, 660.0, 145.0, 0.04),

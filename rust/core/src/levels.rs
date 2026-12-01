@@ -7,8 +7,16 @@ use MonsterKind::{GreenSlime, IronBoar, Shield, WildHellhound};
 pub enum LevelId {
     T1,
     T2,
+    T3,
+    T4,
     T5,
     Sandbox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageMode {
+    StandardPrep,
+    Conveyor,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +58,7 @@ pub struct CompanionDef {
 #[derive(Debug, Clone, Copy)]
 pub struct LevelDef {
     pub id: LevelId,
+    pub mode: StageMode,
     pub display_name: &'static str,
     pub initial_plants: &'static [(usize, FruitKind)],
     pub available_plants: &'static [FruitKind],
@@ -70,6 +79,8 @@ impl LevelDef {
         match id {
             LevelId::T1 => &T1,
             LevelId::T2 => &T2,
+            LevelId::T3 => &T3,
+            LevelId::T4 => &T4,
             LevelId::T5 => &T5,
             LevelId::Sandbox => &SANDBOX,
         }
@@ -78,7 +89,9 @@ impl LevelDef {
     pub fn next_level(&self) -> Option<LevelId> {
         match self.id {
             LevelId::T1 => Some(LevelId::T2),
-            LevelId::T2 => Some(LevelId::T5),
+            LevelId::T2 => Some(LevelId::T3),
+            LevelId::T3 => Some(LevelId::T4),
+            LevelId::T4 => Some(LevelId::T5),
             LevelId::T5 => None,
             LevelId::Sandbox => None,
         }
@@ -114,6 +127,7 @@ const COMPANION: CompanionDef = CompanionDef {
 
 static T1: LevelDef = LevelDef {
     id: LevelId::T1,
+    mode: StageMode::StandardPrep,
     display_name: "初遇黑狼",
     initial_plants: &[(0, RedApple), (2, RedApple), (4, RedApple), (5, RedApple)],
     available_plants: &[RedApple],
@@ -152,6 +166,7 @@ static T1: LevelDef = LevelDef {
 
 static T2: LevelDef = LevelDef {
     id: LevelId::T2,
+    mode: StageMode::StandardPrep,
     display_name: "节奏压测",
     initial_plants: &[
         (0, RedApple),
@@ -200,45 +215,80 @@ static T2: LevelDef = LevelDef {
     sandbox_reinforcements: None,
 };
 
+static T3: LevelDef = LevelDef {
+    id: LevelId::T3,
+    display_name: "炼金大锅",
+    initial_plants: &[
+        (0, RedApple),
+        (2, SlimeBerry),
+        (3, BowlingPumpkin),
+        (5, BounceMelon),
+    ],
+    initial_chime_slot: None,
+    waves: &[WaveDef {
+        reinforcement: None,
+        spawns: &[group(0, 260, 75, u32::MAX, &[GreenSlime, IronBoar, Shield])],
+    }],
+    ..T4
+};
+
 static T5: LevelDef = LevelDef {
     id: LevelId::T5,
-    display_name: "炼金果园",
+    mode: StageMode::Conveyor,
+    display_name: "传送带狂欢",
+    initial_plants: &[],
+    ..T4
+};
+
+use MonsterKind::{FruitBee, JumpFrog};
+static T4: LevelDef = LevelDef {
+    id: LevelId::T4,
+    mode: StageMode::StandardPrep,
+    display_name: "蛙噪蜂扰",
     initial_plants: &[
         (0, RedApple),
         (1, SlimeBerry),
         (2, BounceMelon),
-        (3, RedApple),
         (4, BowlingPumpkin),
         (5, SlimeBerry),
     ],
     available_plants: &[RedApple, BounceMelon, BowlingPumpkin, SlimeBerry],
-    initial_chime_slot: None,
+    initial_chime_slot: Some(3),
     companion_enabled: true,
     companion: Some(COMPANION),
     waves: &[
         WaveDef {
             reinforcement: None,
             spawns: &[group(
-                30,
+                170,
                 145,
                 60,
                 12,
-                &[GreenSlime, Shield, GreenSlime, IronBoar],
+                &[GreenSlime, Shield, JumpFrog, FruitBee, IronBoar],
             )],
-        },
-        WaveDef {
-            reinforcement: None,
-            spawns: &[group(45, 120, 45, 18, &[Shield, IronBoar, GreenSlime])],
         },
         WaveDef {
             reinforcement: None,
             spawns: &[group(
-                30,
-                105,
                 45,
-                24,
-                &[IronBoar, GreenSlime, Shield, Shield],
+                120,
+                45,
+                18,
+                &[Shield, FruitBee, IronBoar, JumpFrog, GreenSlime],
             )],
+        },
+        WaveDef {
+            reinforcement: None,
+            spawns: &[
+                group(
+                    30,
+                    72,
+                    59,
+                    30,
+                    &[IronBoar, JumpFrog, GreenSlime, Shield, FruitBee],
+                ),
+                group(480, 92, 180, 8, &[FruitBee, FruitBee, JumpFrog]),
+            ],
         },
     ],
     tame_fight: None,
@@ -251,6 +301,7 @@ static T5: LevelDef = LevelDef {
 
 static SANDBOX: LevelDef = LevelDef {
     id: LevelId::Sandbox,
+    mode: StageMode::StandardPrep,
     display_name: "满配沙盒",
     initial_plants: &[
         (0, RedApple),
@@ -274,6 +325,6 @@ static SANDBOX: LevelDef = LevelDef {
         128,
         0,
         u32::MAX,
-        &[GreenSlime, IronBoar, Shield],
+        &[GreenSlime, IronBoar, Shield, JumpFrog, FruitBee],
     )),
 };

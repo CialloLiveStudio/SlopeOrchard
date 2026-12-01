@@ -25,6 +25,7 @@ const REINFORCEMENT := 1
 const PREP := 5
 const SEEDS := Vector2(44, 235)
 const SEED_STEP := 24
+const CARD_DRAG := 10000
 const SEED_DRAG := 1000
 const VICTORY := 2
 const DEFEAT := 3
@@ -46,6 +47,7 @@ const KATAMARI := 8
 const BUBBLE := 11
 const PINBALL := 12
 const CANDY := 13
+var pot: Texture2D
 var marble: Texture2D
 var monsters: Array[ImageTexture] = []
 var monster_flashes: Array[ImageTexture] = []
@@ -124,6 +126,13 @@ func _ready() -> void:
 		Art.sprite(Art.SHIELD, Art.SHIELD_PALETTE)])
 	monster_flashes.assign([Art.sprite(Art.SLIME, slime_colors, true), Art.sprite(Art.BOAR, boar_colors, true),
 		Art.sprite(Art.SHIELD, Art.SHIELD_PALETTE, true)])
+	for spec in [[Art.FROG, Art.FROG_COLORS], [Art.BEE, Art.BEE_COLORS]]:
+		if monsters.size() == 3:
+			monsters.append(Art.hellhound("patrol",0))
+			monster_flashes.append(monsters[3])
+		monsters.append(Art.sprite(spec[0],spec[1]))
+		monster_flashes.append(Art.sprite(spec[0],spec[1],true))
+	pot = Art.sprite(Art.CAULDRON,Art.POT_COLORS)
 	for lid in Art.POT_LIDS:
 		shield_lids.append(Art.sprite(lid, Art.LID_PALETTE))
 	for pose in ["patrol", "charge", "tamed", "nap", "pant", "munch", "dizzy", "sour"]:
@@ -235,12 +244,12 @@ func start_stage(id: String, practice := false) -> void:
 	_restart(id)
 
 func _toggle_companion() -> void:
-	if bridge.set_hellhound(not model.hellhound.present):
+	if bridge.set_hellhound(model.phase != SANDBOX or not model.hellhound.present):
 		hound_charge_until = 0
 		_refresh_model()
 
 func _toggle_lulucy() -> void:
-	if bridge.set_lulucy(not model.lulucy):
+	if bridge.set_lulucy(model.phase != SANDBOX or not model.lulucy):
 		_refresh_model()
 
 func _retry(direct: bool) -> void:
@@ -251,7 +260,7 @@ func _restart(level_id := "") -> void:
 	if level_id.is_empty():
 		bridge.reset_run()
 	else:
-		bridge.start_level(level_id)
+		bridge.start_campaign_level(level_id, save.data.clears.has("t3") or (practice_run and level_id in ["t4","t5","sandbox"]))
 	_reset_presentation()
 
 func _reset_presentation() -> void:
@@ -298,14 +307,12 @@ func _refresh_model() -> void:
 	if not practice_run and model.level_id != "sandbox":
 		if phase == VICTORY and current_phase != VICTORY:
 			save.commit(save.journal.record_clear(model.level_id, int(model.protagonist.hp)))
-		if model.level_id == "t5" and model.lulucy and not save.collected(15):
-			save.commit(save.journal.discover(15))
 	audio.score("victory" if phase == VICTORY else ("dusk" if phase == DEFEAT else ("battle" if phase in [WAVE, REINFORCEMENT] else "pastoral")))
 	current_phase = phase
 	wave_label.text = "满配沙盒" if phase == SANDBOX else ("%s · %s %d/%d" % [
 		str(model.level_id).to_upper(), model.level_name, model.wave, model.wave_count])
-	companion_button.visible = model.can_configure and model.companion_slots >= 1
-	lulucy_button.visible = model.can_configure and model.companion_slots == 2
+	companion_button.visible = model.can_select_master and model.companion_slots == 1
+	lulucy_button.visible = model.can_select_master and model.can_deploy_lulucy
 	companion_button.text = "小黑 · " + ("上阵" if model.hellhound.present else "休息")
 	lulucy_button.text = "露露西 · " + ("上阵" if model.lulucy else "休息")
 	retry_button.visible = phase == DEFEAT
@@ -316,7 +323,9 @@ func _refresh_model() -> void:
 			next_button.text = "开始守卫"
 			var used: int = model.slots.filter(func(item): return item != null).size()
 			hint.text = "果架 %d/%d · 拖种子" % [used, model.plant_limit]
-			if phase == SANDBOX:
+			if model.conveyor:
+				hint.text = "选择伙伴 · 开战后拖卡种植"
+			elif phase == SANDBOX:
 				hint.text += " · 右拖嫁接 · 右击拆分 · Shift 换位 · 左键切果"
 			elif model.grafting:
 				hint.text += " · 拖到植株嫁接 · 右击拆分 · Shift 换位"
@@ -326,12 +335,14 @@ func _refresh_model() -> void:
 			hint.text = "增援到达 · 拖一枚种子到发光空位，继续守卫"
 		VICTORY:
 			next_button.text = "下一关" if model.next_level != null else "关卡选择"
-			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金与杂交已开放", "t5": "露露西与小黑守住了果园"}.get(model.level_id)
+			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 粘液莓与嫁接已开放", "t4": "传送带已开放", "t5": "果园守住了"}.get(model.level_id)
 		DEFEAT:
 			next_button.text = "直接重试"
 			hint.text = "果园失守"
 		_:
-			hint.text = "左键切果 · 右键 Home Run"
+			hint.text = "切果入锅 · 右键加分" if model.cauldron != null else "左键切果 · 右键 Home Run"
+			if model.conveyor:
+				hint.text = ""
 	hud.queue_redraw()
 	world.queue_redraw()
 
@@ -457,7 +468,22 @@ func _seed_at(point: Vector2) -> int:
 		return -1
 	return int(model.available_plants[index])
 
+func _card_rect(index: int, age: float) -> Rect2:
+	var x := 95 + index * 55
+	return Rect2(roundf(lerpf(461,x,minf(age/44.0,1.0))),235,43,29)
+
 func _begin_drag(button: int, shift: bool) -> bool:
+	if model.conveyor and model.phase == WAVE:
+		if button == MOUSE_BUTTON_LEFT:
+			for i in model.cards.size():
+				var card: Dictionary = model.cards[i]
+				if _card_rect(i,card.age).has_point(mouse):
+					dragged_item = CARD_DRAG + int(card.id)
+					drag_button = button
+					drag_swap = false
+					drag_item = {"type":"fruit","kind":card.kind,"stage":1,"scale":1.0,"hanging":true,"giant_age":0}
+					return true
+		return false
 	if not model.can_configure and model.phase != REINFORCEMENT:
 		return false
 	var kind := _seed_at(mouse)
@@ -487,6 +513,8 @@ func _begin_drag(button: int, shift: bool) -> bool:
 func _merge_preview(target: int):
 	if dragged_item < 0 or drag_swap or target < 0 or not model.grafting:
 		return null
+	if dragged_item >= CARD_DRAG:
+		return JSON.parse_string(bridge.preview_card(dragged_item-CARD_DRAG,target))
 	var seed := dragged_item >= SEED_DRAG
 	return JSON.parse_string(bridge.preview_graft(dragged_item - SEED_DRAG if seed else dragged_item, target, seed))
 
@@ -500,7 +528,9 @@ func _finish_drag() -> void:
 		elif _seed_at(mouse) >= 0 and dragged_item < slot_x.size():
 			bridge.remove_plant(dragged_item)
 		elif target >= 0:
-			if dragged_item >= SEED_DRAG:
+			if dragged_item >= CARD_DRAG:
+				bridge.plant_card(dragged_item-CARD_DRAG,target)
+			elif dragged_item >= SEED_DRAG:
 				bridge.drop_seed(dragged_item - SEED_DRAG,target)
 			elif not drag_swap and target < slot_x.size() and model.slots[target] != null \
 				and model.slots[target].type == "fruit" and drag_item.type == "fruit":
@@ -550,6 +580,20 @@ func _paint_hud() -> void:
 	if current_phase != WAVE:
 		hud.draw_rect(Rect2(0, 221, 480, 49), INK)
 		hud.draw_rect(Rect2(0, 221, 480, 2), GOLD)
+	elif model.conveyor:
+		hud.draw_rect(Rect2(0,231,480,39),INK)
+		hud.draw_rect(Rect2(0,234,480,30),Color("#486461"))
+		for x in range(-20,480,16):
+			var offset := float(x)-fmod(elapsed*20,16)
+			hud.draw_line(Vector2(offset,264),Vector2(offset+8,234),Color("#688373"),2)
+		hud.draw_rect(Rect2(0,237,83,24),INK)
+		hud.draw_string(FONT,Vector2(9,253),"传送带  %d/6" % model.cards.size(),HORIZONTAL_ALIGNMENT_LEFT,-1,11,GOLD)
+		for i in model.cards.size():
+			var c: Dictionary = model.cards[i]
+			var rect := _card_rect(i,c.age)
+			hud.draw_rect(rect,INK)
+			hud.draw_rect(rect.grow(-2),Color("#f0d9ac") if c.kind<4 else Color("#dbc0ee"))
+			hud.draw_texture_rect(fruit_textures[int(c.kind)],Rect2(rect.get_center()-Vector2(10,10),Vector2(20,20)),false)
 	else:
 		hud.draw_rect(Rect2(0, 245, int(hint.get_minimum_size().x) + 24, 19), Color("#263146d9"))
 	if model.can_configure or current_phase == REINFORCEMENT:
@@ -644,6 +688,27 @@ func _paint_barricade(barrier: Dictionary) -> void:
 			var bubble := Vector2(at.x + (i - 1.5) * 4 + sin(rise * 0.5) * 2.0, at.y - 6 - rise).round()
 			world.draw_rect(Rect2(bubble, Vector2(2, 2)), Color(0.82, 0.85, 0.42, 1.0 - rise / 16.0))
 
+func _paint_cauldron() -> void:
+	var lip := _vec(model.cauldron.pos)
+	_stamp(pot,lip+Vector2(0,8))
+	for i in 4:
+		var rise := fposmod(elapsed*11+i*4,14)
+		world.draw_rect(Rect2((lip+Vector2(-9+i*6,-rise)).round(),Vector2(2,2)),Color("#e4a2ff"))
+	var emote := Vector2.ZERO
+	for e in effects:
+		if e.has("brew") and e.brew > 0:
+			emote.y = -absf(sin((e.until-elapsed)*12))*5
+	_stamp(lulucy_sprite,lip+Vector2(-26,3)+emote)
+	var bar := Rect2(lip+Vector2(-27,-40),Vector2(55,14))
+	world.draw_rect(bar,INK)
+	world.draw_rect(Rect2(bar.position+Vector2(2,2),Vector2(51,10)),Color("#59405f"))
+	world.draw_rect(Rect2(bar.position+Vector2(2,2),Vector2(roundf(51*model.cauldron.fill/100.0),10)),Color("#a755d0"))
+	world.draw_string(FONT,bar.position+Vector2(7,11),"%d%%" % model.cauldron.fill,HORIZONTAL_ALIGNMENT_CENTER,40,10,PAPER)
+	var vial := bar.position+Vector2(-9,0)
+	world.draw_rect(Rect2(vial+Vector2(2,0),Vector2(4,6)),PAPER)
+	world.draw_rect(Rect2(vial+Vector2(0,5),Vector2(8,7)),INK)
+	world.draw_rect(Rect2(vial+Vector2(1,7),Vector2(6,4)),Color("#ca85f0"))
+
 func _paint_world() -> void:
 	if model.is_empty():
 		return
@@ -666,7 +731,7 @@ func _paint_world() -> void:
 	world.draw_texture(background, Vector2.ZERO)
 	if model.level_id == "t2":
 		world.draw_rect(Rect2(0,0,480,270), Color("#829ecc24"))
-	elif model.level_id == "t5":
+	elif model.level_id in ["t4","t5"]:
 		world.draw_rect(Rect2(0,0,480,270), Color("#ff965866"))
 		var lamp := Vector2(55,124)
 		world.draw_circle(lamp,9+roundf(sin(elapsed*2)),Color("#ae73dd48"))
@@ -679,6 +744,8 @@ func _paint_world() -> void:
 		world.draw_rect(Rect2(petal.round(),Vector2(2,1)),Color("#fff4dbad"))
 	for zone in model.juice_zones:
 		_paint_juice(zone)
+	if model.cauldron != null:
+		_paint_cauldron()
 	if model.lulucy:
 		var porch := Vector2(37, 137)
 		_stamp(lulucy_sprite, porch)
@@ -787,6 +854,20 @@ func _paint_world() -> void:
 			world.draw_colored_polygon(PackedVector2Array([pos+Vector2(0,-24), pos+Vector2(3,-20), pos+Vector2(0,-16), pos+Vector2(-3,-20)]), Color("#ce85ff"))
 		var struck: bool = flashes.has(enemy.id)
 		var squash := Vector2.ONE
+		if enemy.kind == 4:
+			if enemy.crouch > 0:
+				squash = Vector2(1.28,0.67)
+			elif _ground(pos.x)-pos.y > 20:
+				_stamp(monsters[4],pos+Vector2(7,5),Vector2(1.1,0.85),Color(1,1,1,0.32))
+				squash = Vector2(1.1,0.85)
+		if enemy.kind == 5 and enemy.flying:
+			var wing := 3 if int(elapsed*37)%2 else 7
+			for dx in [-2,3]:
+				world.draw_rect(Rect2(pos+Vector2(dx,-wing-3),Vector2(4,wing)),Color("#f2ffff"))
+			for j in 3:
+				world.draw_rect(Rect2(pos+Vector2(8+j*3,2+int(elapsed*14+j)%4),Vector2(2,1)),GOLD)
+			if enemy.gnawing != null:
+				_sparkle(pos+Vector2(-7,4),GOLD)
 		if enemy.kind == 0:
 			var lift := clampf(_ground(pos.x) - 7.0 - pos.y, 0, 7)
 			squash = Vector2(1.08 - lift * 0.028, 0.87 + lift * 0.045)
@@ -829,7 +910,20 @@ func _paint_world() -> void:
 	for effect in effects:
 		var age: float = effect.until - elapsed
 		var pos: Vector2 = effect.pos
-		if effect.has("quake"):
+		if effect.has("sonic"):
+			var t := clampf(1-age/0.5,0,1)
+			world.draw_arc(pos,maxf(2,t*effect.sonic),0,TAU,48,Color(1,0.79,0.33,1-t*0.68),2)
+		elif effect.has("ruined"):
+			_stamp(green_fruits[int(effect.ruined)],pos+Vector2(2,130*pow(0.8-age,2)),Vector2.ONE*0.75,Color("#745a63"))
+		elif effect.has("brew"):
+			for i in 8:
+				var t := 0.9-age
+				var drift := Vector2(cos(i*2.4)*(5+t*28),-4-t*(20+i*4))
+				if effect.brew == 0:
+					world.draw_circle((pos+drift).round(),3+int(t*3),Color("#423945"))
+				else:
+					_sparkle(pos+drift,Color.from_hsv(float(i)/8,0.55,1) if effect.brew==2 else Color("#da9fff"))
+		elif effect.has("quake"):
 			var frac := 1.0-age/0.3
 			world.draw_set_transform(pos.round(),atan(0.194),Vector2(1,0.28))
 			world.draw_arc(Vector2.ZERO, 4 + frac*float(effect.quake), 0, TAU, 28, Color(1,0.86,0.56,1-frac), 3)
@@ -1032,8 +1126,26 @@ func _paint_swing_fan(at: Vector2, opacity: float) -> void:
 func _effect(event: Array, combo_hit := false) -> void:
 	var pos := _vec(event[1])
 	match event[0]:
+		"brew":
+			effects.append({"pos":pos,"brew":event[2],"until":elapsed+0.9})
+			effects.append({"pos":pos+Vector2(16,2),"text":"+%d%%" % event[3],"color":PAPER,"giant":false,"until":elapsed+0.6})
+			if event[2] == 0:
+				effects.append({"pos":pos+Vector2(-26,0),"sweat":0.55,"until":elapsed+0.55})
+			audio.play("ring" if event[4] else ("sour" if event[2]==0 else "heal"))
+		"capture":
+			effects.append({"pos":pos,"hearts":1.2,"until":elapsed+1.2})
+			audio.play("tame")
+		"croak":
+			audio.play("croak")
+		"ruined":
+			effects.append({"pos":pos,"ruined":event[2],"until":elapsed+0.8})
+			audio.play("munch")
+		"bee_down":
+			_debris(pos,GOLD,6)
+		"card":
+			audio.play("card")
 		"synthesis":
-			if shell.page == "Game" and model.phase in [PREP, SANDBOX]:
+			if shell.page == "Game" and not practice_run:
 				save.commit(save.journal.discover(int(event[2])))
 			effects.append({"pos":pos,"merge_slot":_slot_near(pos+world.position,8),"until":elapsed+0.32})
 			audio.play("synthesis")
@@ -1088,7 +1200,7 @@ func _effect(event: Array, combo_hit := false) -> void:
 		"knock":
 			_debris(pos, Color("#c1ec8b"), 7)
 		"ring":
-			effects.append({"pos": pos, "until": elapsed + 0.24, "color": GOLD})
+			effects.append({"pos":pos,"until":elapsed+0.5,"sonic":event[2]})
 			_debris(pos, GOLD, 14)
 			audio.play("ring")
 		"bowl":

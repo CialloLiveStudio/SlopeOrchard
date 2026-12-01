@@ -15,7 +15,7 @@ fn toy(kind: FruitKind, stage: Stage, x: f32) -> Body {
 
 #[test]
 fn all_ten_recipes_preview_merge_regrow_split_and_reject_a_third_parent() {
-    for level in [LevelId::T5, LevelId::Sandbox] {
+    for level in [LevelId::T4, LevelId::Sandbox] {
         let mut seen = Vec::new();
         for a in FruitKind::SEEDS {
             for b in FruitKind::SEEDS {
@@ -24,7 +24,7 @@ fn all_ten_recipes_preview_merge_regrow_split_and_reject_a_third_parent() {
                 if !seen.contains(&recipe) {
                     seen.push(recipe);
                 }
-                let mut game = Orchard::new(level, 2);
+                let mut game = Orchard::with_progress(level, 2, true);
                 game.equip_plant(0, a);
                 game.equip_plant(1, b);
                 assert_eq!(game.preview_graft(PlantSource::Slot(0), 1), Some(recipe));
@@ -39,7 +39,7 @@ fn all_ten_recipes_preview_merge_regrow_split_and_reject_a_third_parent() {
                 };
                 assert_eq!(f.kind, recipe);
                 f.age = f.growth_ticks();
-                if level == LevelId::T5 {
+                if level == LevelId::T4 {
                     game.start_battle();
                     assert!(!game.split_or_clear(1));
                 }
@@ -315,6 +315,7 @@ fn hybrid_pools_become_oil_and_multiball_detonates_for_double_fruit_damage() {
     for kind in [Katamari, Bubble, Candy] {
         let mut g = isolated_sandbox();
         g.slots.fill(None);
+        assert!(g.set_lulucy(true));
         let mut b = toy(kind, Stage::Mature, 260.);
         match kind {
             Candy => {
