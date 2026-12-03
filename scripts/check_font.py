@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--source", type=Path)
     args = parser.parse_args()
     points = set(range(32, 127))
+    points.update(ord(c) for c in (ROOT / "godot/project.godot").read_text(encoding="utf-8") if ord(c) >= 128)
     for folder in ("godot/scripts", "rust"):
         for path in (ROOT / folder).rglob("*"):
             if path.is_file() and path.suffix in {".gd", ".rs", ".toml", ".uid"}:

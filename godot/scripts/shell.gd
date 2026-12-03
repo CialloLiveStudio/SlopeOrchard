@@ -100,6 +100,11 @@ func _draw() -> void:
 			else:
 				_draw_book()
 
+	if page in ["Title","StageSelect"]:
+		var badge := Rect2(9,238,140,23) if page == "Title" else Rect2(139,237,145,24)
+		_plate(badge,PINE,MOSS)
+		_text(badge.position+Vector2(0,16),"总金币 %dG" % game.save.data.gold,11,CREAM,int(badge.size.x),HORIZONTAL_ALIGNMENT_CENTER)
+
 func _draw_route() -> void:
 	_text(Vector2(17,55), "果园小径", 17, PINE)
 	_text(Vector2(320,53), "通关  %d / 5" % game.save.data.clears.size(), 12, MOSS, 145, HORIZONTAL_ALIGNMENT_RIGHT)

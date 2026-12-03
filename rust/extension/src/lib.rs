@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 mod journal;
 use godot::prelude::*;
 use serde_json::{json, Value};
@@ -103,6 +104,26 @@ impl OrchardBridge {
         }
     }
 
+    #[func]
+    fn set_card_drag_active(&mut self, active: bool) {
+        self.orchard.set_card_drag_active(active);
+    }
+    #[func]
+    fn plant_seed_card(&mut self, kind: i32, slot: i32) -> bool {
+        FruitKind::SEEDS
+            .get(kind as usize)
+            .is_some_and(|&k| self.orchard.plant_seed_card(k, slot as usize))
+    }
+    #[func]
+    fn graft_seed_card(&mut self, kind: i32, slot: i32) -> bool {
+        FruitKind::SEEDS
+            .get(kind as usize)
+            .is_some_and(|&k| self.orchard.graft_seed_card(k, slot as usize))
+    }
+    #[func]
+    fn use_shears(&mut self, slot: i32) -> bool {
+        self.orchard.use_shears(slot as usize)
+    }
     #[func]
     fn cut_fruit(&mut self, slot: i32) -> bool {
         self.orchard.cut_fruit(slot as usize)
@@ -211,7 +232,7 @@ impl OrchardBridge {
 
     #[func]
     fn start_level(&mut self, id: GString) -> bool {
-        self.start_campaign_level(id, self.orchard.grafting_unlocked())
+        self.start_campaign_level(id, self.orchard.campaign_alchemy_unlocked())
     }
 
     #[func]
@@ -235,8 +256,11 @@ impl OrchardBridge {
 
     #[func]
     fn reset_run(&mut self) {
-        self.orchard =
-            Orchard::with_progress(self.orchard.level().id, 0, self.orchard.grafting_unlocked());
+        self.orchard = Orchard::with_progress(
+            self.orchard.level().id,
+            0,
+            self.orchard.campaign_alchemy_unlocked(),
+        );
         self.debt = 0.0;
     }
 
@@ -319,6 +343,11 @@ impl OrchardBridge {
             }
         }
         json!({
+            "seed_cards": state.seed_cards.map(|c|json!({"kind":c.kind as u8,"unlocked":c.unlocked,"cooldown_rem":c.cooldown_rem,"cooldown_max":c.cooldown_max,"ready":c.ready})),
+            "shears_enabled":state.shears_enabled, "shears_cooldown":state.shears_cooldown,
+            "hybrid_craft_enabled":state.hybrid_craft_enabled,"inspiration":state.inspiration,"cores":state.cores,
+            "card_drag_active":state.card_drag_active,"basket_enabled":state.basket_enabled,"basket_pos":point(state.basket_pos),"basket_radius":slope_orchard_core::BASKET_RADIUS,
+            "stage_gold":state.stage_gold,"result_gold_earned":state.result_gold_earned,
             "stage": match state.phase {
                 Phase::Prep => "Prep", Phase::Battle | Phase::Reinforcement => "Battle",
                 Phase::Victory | Phase::Defeat => "Result", Phase::Sandbox => "Sandbox",
@@ -347,6 +376,7 @@ impl OrchardBridge {
             },
             "slots": state.slots.map(|slot| item(slot.item)),
             "slot_geometry": state.slots.map(|slot| json!({
+                "vine_hp":slot.vine_hp,"vine_max_hp":slot.vine_max_hp,"is_being_gnawed":slot.is_being_gnawed,
                 "hook": point(slot.hook), "fruit_center": point(slot.fruit_center),
                 "sway_angle": slot.sway_angle, "sway_angular_vel": slot.sway_angular_vel,
                 "cut_radius": slot.cut_radius,
@@ -376,6 +406,9 @@ impl OrchardBridge {
                 VfxEvent::CauldronFeed(p, s, gain, bat) => {
                     json!(["brew", point(p), s as u8, gain, bat])
                 }
+                VfxEvent::Basket(p, s, g) => json!(["basket", point(p), s as u8, g]),
+                VfxEvent::VineWithered(p) => json!(["vine_withered", point(p)]),
+                VfxEvent::VineSheared(p) => json!(["vine_sheared", point(p)]),
                 VfxEvent::CauldronFull(p) => json!(["capture", point(p)]),
                 VfxEvent::FrogJump(p) => json!(["croak", point(p)]),
                 VfxEvent::BeeDown(p) => json!(["bee_down", point(p)]),

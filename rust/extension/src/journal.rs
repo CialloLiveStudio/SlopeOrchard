@@ -52,6 +52,8 @@ fn catalog() -> Vec<Value> {
 struct Save {
     version: u8,
     revision: u32,
+    #[serde(default)]
+    gold: u64,
     started: bool,
     muted: bool,
     clears: BTreeMap<String, u8>,
@@ -64,6 +66,7 @@ impl Default for Save {
         Self {
             version: 2,
             revision: 0,
+            gold: 0,
             started: false,
             muted: false,
             clears: BTreeMap::new(),
@@ -99,6 +102,12 @@ impl Save {
                     && (save.available(k) || (k == "t4" && save.clears.contains_key("t2")))
             }))
         .then_some(save)
+    }
+
+    fn settle_gold(&mut self, orchard: &mut slope_orchard_core::Orchard) -> bool {
+        let earned = orchard.claim_result_gold();
+        self.gold = self.gold.saturating_add(u64::from(earned));
+        earned > 0
     }
 
     fn available(&self, stage: &str) -> bool {
@@ -163,6 +172,11 @@ impl OrchardJournal {
         self.state.available(&stage.to_string())
     }
 
+    #[func]
+    fn settle_gold(&mut self, mut bridge: Gd<super::OrchardBridge>) -> bool {
+        let changed = self.state.settle_gold(&mut bridge.bind_mut().orchard);
+        self.changed(changed)
+    }
     #[func]
     fn record_clear(&mut self, stage: GString, hp: u8) -> bool {
         let changed = self.state.clear(&stage.to_string(), hp);
@@ -257,6 +271,32 @@ mod tests {
         assert!(!fresh.fruits.contains(&3) && !fresh.companions.contains(&15));
         assert!(
             fresh.clear("t3", 1) && fresh.fruits.contains(&3) && fresh.companions.contains(&15)
+        );
+    }
+
+    #[test]
+    fn settlement_persists_once_and_old_profiles_start_at_zero() {
+        use slope_orchard_core::{LevelId, Orchard, Phase};
+        let mut profile = serde_json::to_value(Save::default()).unwrap();
+        profile.as_object_mut().unwrap().remove("gold");
+        let mut save = Save::decode(&profile.to_string()).unwrap();
+        assert_eq!(save.gold, 0);
+        let mut run = Orchard::new(LevelId::T2, 0);
+        run.stage_gold = 45;
+        assert!(!save.settle_gold(&mut run));
+        run.phase = Phase::Defeat;
+        assert!(save.settle_gold(&mut run));
+        assert!(!save.settle_gold(&mut run));
+        assert_eq!((save.gold, run.result_gold_earned()), (22, 22));
+        assert!(run.retry(true));
+        run.stage_gold = 30;
+        run.phase = Phase::Victory;
+        assert!(save.settle_gold(&mut run));
+        assert_eq!(
+            Save::decode(&serde_json::to_string(&save).unwrap())
+                .unwrap()
+                .gold,
+            52
         );
     }
 

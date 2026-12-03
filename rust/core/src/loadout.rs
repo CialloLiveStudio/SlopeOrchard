@@ -8,11 +8,15 @@ pub enum PlantSource {
 
 impl Orchard {
     pub fn can_configure(&self) -> bool {
-        self.can_select_master() && !self.conveyor()
+        self.can_select_master() && matches!(self.level.id, LevelId::Sandbox | LevelId::T1)
+    }
+
+    pub fn campaign_alchemy_unlocked(&self) -> bool {
+        self.alchemy
     }
 
     pub fn grafting_unlocked(&self) -> bool {
-        self.alchemy
+        self.level.id == LevelId::Sandbox || (self.alchemy && self.level.id != LevelId::T1)
     }
 
     pub fn start_battle(&mut self) -> bool {
@@ -28,7 +32,7 @@ impl Orchard {
             return false;
         }
         let mut fresh = Self::with_progress(self.level.id, self.seed, self.alchemy);
-        if !self.conveyor() {
+        if self.level.id == LevelId::T1 {
             fresh.slots = self.slots.map(|item| {
                 item.map(|mut item| {
                     if let SlotItem::Fruit(ref mut fruit) = item {
@@ -37,7 +41,6 @@ impl Orchard {
                     item
                 })
             });
-            fresh.reinforced = self.reinforced;
         }
         if self.master == Some(crate::Master::Lulucy) {
             fresh.set_lulucy(true);
@@ -84,27 +87,16 @@ impl Orchard {
     }
 
     pub fn plant_limit(&self) -> usize {
-        if self.level.id == LevelId::Sandbox {
+        if self.garden_enabled() || self.conveyor() {
             SLOTS.len()
         } else {
-            self.level.initial_plants.len()
-                + usize::from(self.level.initial_chime_slot.is_some())
-                + usize::from(self.reinforced || self.phase == Phase::Reinforcement)
+            self.level.initial_plants.len() + usize::from(self.level.initial_chime_slot.is_some())
         }
     }
 
     pub fn equip_plant(&mut self, slot: usize, kind: FruitKind) -> bool {
         if slot >= SLOTS.len() || !self.available_plants().contains(&kind) {
             return false;
-        }
-        if self.phase == Phase::Reinforcement {
-            if self.slots[slot].is_some() {
-                return false;
-            }
-            self.slots[slot] = Some(kind.into());
-            self.reinforced = true;
-            self.advance_wave();
-            return true;
         }
         if !self.can_configure()
             || (self.slots[slot].is_none()
@@ -116,6 +108,8 @@ impl Orchard {
             self.reserve.push(chime);
         }
         self.slots[slot] = Some(kind.into());
+        self.vine_hp[slot] = 100.;
+        self.heal_delay[slot] = 0;
         true
     }
 
@@ -152,15 +146,24 @@ impl Orchard {
         let Some((a, b)) = fruit.kind.parents() else {
             return self.remove_plant(slot);
         };
+        self.vine_hp[slot] = 100.;
+        self.heal_delay[slot] = 0;
         self.slots[slot] = Some(a.into());
-        if let Some(empty) = self.slots.iter_mut().find(|s| s.is_none()) {
-            *empty = Some(b.into());
+        if let Some(i) = self.slots.iter().position(Option::is_none) {
+            self.slots[i] = Some(b.into());
+            self.vine_hp[i] = 100.;
+            self.heal_delay[i] = 0;
         }
         // A full rack already has an unlimited supply of the second seed in the tray.
         true
     }
 
     pub fn preview_graft(&self, source: PlantSource, to: usize) -> Option<FruitKind> {
+        if self.active() {
+            if let PlantSource::Seed(kind) = source {
+                return self.preview_seed_graft(kind, to);
+            }
+        }
         if !self.can_configure() || !self.grafting_unlocked() {
             return None;
         }
@@ -188,6 +191,9 @@ impl Orchard {
     }
 
     pub fn merge(&mut self, source: PlantSource, to: usize) -> bool {
+        if !self.can_configure() {
+            return false;
+        }
         let Some(recipe) = self.preview_graft(source, to) else {
             return false;
         };
@@ -199,6 +205,8 @@ impl Orchard {
             }
         }
         self.slots[to] = Some(recipe.into());
+        self.vine_hp[to] = 100.;
+        self.heal_delay[to] = 0;
         self.vines[to].impulse(2.);
         self.events.push_back(crate::VfxEvent::Synthesis(
             self.slot_snapshot(to).fruit_center,

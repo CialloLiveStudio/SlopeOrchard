@@ -47,6 +47,7 @@ const KATAMARI := 8
 const BUBBLE := 11
 const PINBALL := 12
 const CANDY := 13
+var basket_sprite: Texture2D
 var pot: Texture2D
 var marble: Texture2D
 var monsters: Array[ImageTexture] = []
@@ -90,6 +91,12 @@ var swiping := false
 var swipe_moved := false
 var press_at := Vector2.ZERO
 var dragged_item := -1
+const SHEARS := 900
+const CHIME := 901
+const SHEARS_RECT := Rect2(420, 231, 54, 34)
+const CHIME_RECT := Rect2(260, 231, 43, 34)
+const SEED_NAMES := ["红苹果", "弹跳甜瓜", "保龄南瓜", "粘液莓"]
+var next_gnaw_sound := 0.0
 var drag_button := 0
 var drag_item: Dictionary = {}
 var flashes := {}
@@ -132,6 +139,7 @@ func _ready() -> void:
 			monster_flashes.append(monsters[3])
 		monsters.append(Art.sprite(spec[0],spec[1]))
 		monster_flashes.append(Art.sprite(spec[0],spec[1],true))
+	basket_sprite = Art.sprite(Art.BASKET, Art.BASKET_COLORS)
 	pot = Art.sprite(Art.CAULDRON,Art.POT_COLORS)
 	for lid in Art.POT_LIDS:
 		shield_lids.append(Art.sprite(lid, Art.LID_PALETTE))
@@ -173,7 +181,7 @@ func _build_hud() -> void:
 	home_button = _button(Vector2(365, 3), Vector2(53, 20), "主页", _home)
 	companion_button = _button(Vector2(175, 226), Vector2(77, 20), "", _toggle_companion)
 	lulucy_button = _button(Vector2(256, 226), Vector2(86, 20), "", _toggle_lulucy)
-	retry_button = _button(Vector2(297, 234), Vector2(80, 24), "重新布阵", func(): _retry(false))
+	retry_button = _button(Vector2(297, 234), Vector2(80, 24), "战前整备", func(): _retry(false))
 	next_button = _button(Vector2(386, 226), Vector2(85, 22), "开始守卫", _continue_run, true)
 
 func _label(at: Vector2, size: int, words: String) -> Label:
@@ -219,7 +227,21 @@ func _toggle_mute() -> void:
 	save.commit(save.journal.set_muted(audio.muted))
 	mute_button.text = "开声音" if audio.muted else "静音"
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and dragged_item >= 0:
+		_stop_drag()
+		swiping = false
+
 func _input(event: InputEvent) -> void:
+	if dragged_item >= 0 and event is InputEventMouseButton and not event.pressed and event.button_index == drag_button:
+		mouse = event.position
+		_finish_drag()
+		get_viewport().set_input_as_handled()
+		return
+	if dragged_item >= 0 and event.is_action_pressed("ui_cancel"):
+		_stop_drag()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_pressed() and (event is InputEventMouseButton or event is InputEventKey or event is InputEventScreenTouch):
 		audio.unlock()
 
@@ -299,14 +321,16 @@ func _continue_run() -> void:
 func _refresh_model() -> void:
 	model = JSON.parse_string(bridge.snapshot())
 	var phase := int(model.phase)
+	if phase in [VICTORY, DEFEAT] and dragged_item >= 0:
+		_stop_drag()
 	model.phase = phase
 	if shell.page != "Game":
 		audio.score("pastoral")
 		world.queue_redraw()
 		return
 	if not practice_run and model.level_id != "sandbox":
-		if phase == VICTORY and current_phase != VICTORY:
-			save.commit(save.journal.record_clear(model.level_id, int(model.protagonist.hp)))
+		if phase in [VICTORY, DEFEAT] and current_phase != phase:
+			save.settle(bridge,model.level_id,int(model.protagonist.hp) if phase == VICTORY else 0)
 	audio.score("victory" if phase == VICTORY else ("dusk" if phase == DEFEAT else ("battle" if phase in [WAVE, REINFORCEMENT] else "pastoral")))
 	current_phase = phase
 	wave_label.text = "满配沙盒" if phase == SANDBOX else ("%s · %s %d/%d" % [
@@ -323,25 +347,27 @@ func _refresh_model() -> void:
 			next_button.text = "开始守卫"
 			var used: int = model.slots.filter(func(item): return item != null).size()
 			hint.text = "果架 %d/%d · 拖种子" % [used, model.plant_limit]
+			if not model.can_configure:
+				hint.text = {"t2":"拖种子到空架 · 向左斜切收果","t3":"在锅上方种果 · 切果入锅","t4":"风铃驱蜂 · 灵感满格后可嫁接"}.get(model.level_id, "")
 			if model.conveyor:
 				hint.text = "选择伙伴 · 开战后拖卡种植"
 			elif phase == SANDBOX:
-				hint.text += " · 右拖嫁接 · 右击拆分 · Shift 换位 · 左键切果"
-			elif model.grafting:
+				hint.text += " · 右拖嫁接 · 右击拆分 · 左键切果"
+			elif model.can_configure and model.grafting:
 				hint.text += " · 拖到植株嫁接 · 右击拆分 · Shift 换位"
-			else:
+			elif model.can_configure:
 				hint.text += " · 拖动植株换位"
 		REINFORCEMENT:
 			hint.text = "增援到达 · 拖一枚种子到发光空位，继续守卫"
 		VICTORY:
 			next_button.text = "下一关" if model.next_level != null else "关卡选择"
-			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 粘液莓与嫁接已开放", "t4": "传送带已开放", "t5": "果园守住了"}.get(model.level_id)
+			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 嫁接已开放", "t4": "传送带已开放", "t5": "果园守住了"}.get(model.level_id)
 		DEFEAT:
 			next_button.text = "直接重试"
 			hint.text = "果园失守"
 		_:
 			hint.text = "切果入锅 · 右键加分" if model.cauldron != null else "左键切果 · 右键 Home Run"
-			if model.conveyor:
+			if model.conveyor or model.shears_enabled:
 				hint.text = ""
 	hud.queue_redraw()
 	world.queue_redraw()
@@ -360,6 +386,9 @@ func _process(delta: float) -> void:
 			_refresh_model()
 		return
 	mouse = get_global_mouse_position()
+	if model.phase in [WAVE,SANDBOX] and elapsed >= next_gnaw_sound and model.slot_geometry.any(func(g): return g.is_being_gnawed):
+		audio.play("gnaw")
+		next_gnaw_sound = elapsed + 0.23
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		swiping = false
 	if dragged_item >= 0:
@@ -399,6 +428,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		mouse = event.position
 		if event.pressed:
+			if dragged_item >= 0:
+				return
 			if event.button_index == MOUSE_BUTTON_RIGHT and not event.shift_pressed and (model.phase != SANDBOX or _slot_near(mouse, 19) < 0):
 				var target := mouse - world.position
 				if bridge.trigger_home_run(target.x, target.y):
@@ -470,9 +501,42 @@ func _seed_at(point: Vector2) -> int:
 
 func _card_rect(index: int, age: float) -> Rect2:
 	var x := 95 + index * 55
-	return Rect2(roundf(lerpf(461,x,minf(age/44.0,1.0))),235,43,29)
+	return Rect2(roundf(lerpf(437,x,minf(age/44.0,1.0))),235,43,29)
+
+func _garden_card_rect(index: int) -> Rect2:
+	return Rect2(6 + index * 63, 231, 60, 34)
+
+func _garden_tool(id: int, item: Dictionary) -> void:
+	dragged_item = id
+	drag_item = item
+	drag_button = MOUSE_BUTTON_LEFT
+	drag_swap = false
+	bridge.set_card_drag_active(true)
+	_refresh_model()
+
+func _has_chime() -> bool:
+	return model.level_id == "t4" and model.reserve.any(func(item): return item.type == "chime")
 
 func _begin_drag(button: int, shift: bool) -> bool:
+	if button == MOUSE_BUTTON_LEFT and model.shears_enabled and model.phase in [WAVE,SANDBOX]:
+		if SHEARS_RECT.has_point(mouse):
+			if model.shears_cooldown <= 0:
+				_garden_tool(SHEARS, {})
+			return true
+		if model.phase == WAVE:
+			if _has_chime() and CHIME_RECT.has_point(mouse):
+				_garden_tool(CHIME, {"type":"chime","cooldown":0})
+				return true
+			var index := 0
+			for card in model.seed_cards:
+				if not card.unlocked:
+					continue
+				if _garden_card_rect(index).has_point(mouse):
+					if card.ready:
+						_garden_tool(SEED_DRAG + int(card.kind), {"type":"fruit","kind":card.kind,"stage":1,"scale":1,"hanging":true,"giant_age":0})
+					return true
+				index += 1
+			return mouse.y >= 226
 	if model.conveyor and model.phase == WAVE:
 		if button == MOUSE_BUTTON_LEFT:
 			for i in model.cards.size():
@@ -488,12 +552,14 @@ func _begin_drag(button: int, shift: bool) -> bool:
 		return false
 	var kind := _seed_at(mouse)
 	if button == MOUSE_BUTTON_LEFT and kind >= 0:
+		if model.phase == SANDBOX:
+			bridge.set_card_drag_active(true)
 		drag_swap = false
 		dragged_item = SEED_DRAG + kind
 		drag_button = button
 		drag_item = {"type":"fruit", "kind":kind, "stage":1, "scale":1.0, "hanging":true, "giant_age":0}
 		return true
-	if model.phase == REINFORCEMENT or (model.phase == SANDBOX and button == MOUSE_BUTTON_LEFT and not shift):
+	if model.phase == REINFORCEMENT or (model.phase == SANDBOX and button == MOUSE_BUTTON_LEFT):
 		return false
 	drag_swap = shift or not model.grafting
 	var index := _slot_near(mouse, 19)
@@ -511,10 +577,12 @@ func _begin_drag(button: int, shift: bool) -> bool:
 	return true
 
 func _merge_preview(target: int):
-	if dragged_item < 0 or drag_swap or target < 0 or not model.grafting:
+	if dragged_item < 0 or drag_swap or target < 0 or not model.grafting or dragged_item in [SHEARS, CHIME]:
 		return null
 	if dragged_item >= CARD_DRAG:
 		return JSON.parse_string(bridge.preview_card(dragged_item-CARD_DRAG,target))
+	if model.phase == WAVE and model.cores < 1:
+		return null
 	var seed := dragged_item >= SEED_DRAG
 	return JSON.parse_string(bridge.preview_graft(dragged_item - SEED_DRAG if seed else dragged_item, target, seed))
 
@@ -528,10 +596,20 @@ func _finish_drag() -> void:
 		elif _seed_at(mouse) >= 0 and dragged_item < slot_x.size():
 			bridge.remove_plant(dragged_item)
 		elif target >= 0:
-			if dragged_item >= CARD_DRAG:
+			if dragged_item == SHEARS:
+				bridge.use_shears(target)
+			elif dragged_item == CHIME:
+				bridge.equip_chime(target)
+			elif dragged_item >= CARD_DRAG:
 				bridge.plant_card(dragged_item-CARD_DRAG,target)
 			elif dragged_item >= SEED_DRAG:
-				bridge.drop_seed(dragged_item - SEED_DRAG,target)
+				if model.phase in [WAVE, SANDBOX] and target < slot_x.size():
+					if model.slots[target] == null:
+						bridge.plant_seed_card(dragged_item - SEED_DRAG,target)
+					else:
+						bridge.graft_seed_card(dragged_item - SEED_DRAG,target)
+				else:
+					bridge.drop_seed(dragged_item - SEED_DRAG,target)
 			elif not drag_swap and target < slot_x.size() and model.slots[target] != null \
 				and model.slots[target].type == "fruit" and drag_item.type == "fruit":
 				bridge.graft_plants(dragged_item, target)
@@ -542,6 +620,8 @@ func _finish_drag() -> void:
 	_drain_events()
 
 func _stop_drag() -> void:
+	bridge.set_card_drag_active(false)
+	model.card_drag_active = false
 	drag_button = 0
 	dragged_item = -1
 	drag_item = {}
@@ -568,18 +648,29 @@ func _paint_hud() -> void:
 	hud.draw_rect(Rect2(0, 26, 480, 2), Color("#466179"))
 	for i in 5:
 		hud.draw_texture(hearts[0 if i < model.protagonist.hp else 1], Vector2(12 + 14 * i, 7))
+	if model.basket_enabled:
+		hud.draw_string(FONT,Vector2(239,18),"本局金币 %dG" % model.stage_gold,HORIZONTAL_ALIGNMENT_RIGHT,117,11,GOLD)
 	if current_phase in [VICTORY, DEFEAT]:
 		var won := current_phase == VICTORY
 		var trim := GOLD if won else Color("#bd8382")
-		hud.draw_rect(Rect2(145,84,190,70),INK)
-		hud.draw_rect(Rect2(145,84,190,70),trim,false,2)
+		hud.draw_rect(Rect2(134,76,212,108),INK)
+		hud.draw_rect(Rect2(134,76,212,108),trim,false,2)
 		hud.draw_string(FONT, Vector2(147,110), "果园守住了" if won else "果园失守", HORIZONTAL_ALIGNMENT_CENTER,186,18,trim)
 		hud.draw_string(FONT,Vector2(174,138),"剩余生命",HORIZONTAL_ALIGNMENT_LEFT,-1,12,PAPER)
 		for i in 5:
 			hud.draw_texture(hearts[0 if i < model.protagonist.hp else 1],Vector2(233+15*i,127))
+		if model.basket_enabled:
+			var payout := "本局采摘收益 +%d 金币" % model.result_gold_earned
+			hud.draw_string(FONT,Vector2(136,159), payout,HORIZONTAL_ALIGNMENT_CENTER,208,12,GOLD)
+			var detail := "练习局"
+			if not practice_run:
+				detail = ("全额入账" if won else "保留 50%") + " · 总金币 %dG" % save.data.gold
+			hud.draw_string(FONT,Vector2(136,176),detail,HORIZONTAL_ALIGNMENT_CENTER,208,10,PAPER)
 	if current_phase != WAVE:
 		hud.draw_rect(Rect2(0, 221, 480, 49), INK)
 		hud.draw_rect(Rect2(0, 221, 480, 2), GOLD)
+	elif model.shears_enabled:
+		_paint_seed_bar()
 	elif model.conveyor:
 		hud.draw_rect(Rect2(0,231,480,39),INK)
 		hud.draw_rect(Rect2(0,234,480,30),Color("#486461"))
@@ -602,7 +693,16 @@ func _paint_hud() -> void:
 			var at := SEEDS + Vector2(i * SEED_STEP, 0)
 			hud.draw_rect(Rect2(at - Vector2(10, 10), Vector2(21, 21)), Color("#435669"))
 			hud.draw_texture_rect(fruit_textures[int(model.available_plants[i])], Rect2(at - Vector2(9, 9), Vector2(18, 18)), false)
+	if current_phase == SANDBOX:
+		_paint_tool(SHEARS_RECT, "园艺剪", true)
+	if model.card_drag_active:
+		hud.draw_rect(Rect2(203,4,42,18),Color("#534b68"))
+		hud.draw_string(FONT,Vector2(203,17),"0.35×",HORIZONTAL_ALIGNMENT_CENTER,42,11,PAPER)
+		hud.draw_rect(Rect2(1,1,478,268),Color(0.69,0.81,1,0.55+0.2*sin(elapsed*6)),false,2)
+		hud.draw_rect(Rect2(4,4,472,262),Color("#dcb1ef55"),false,1)
 	if current_phase == PREP:
+		if not model.can_configure:
+			hud.draw_string(FONT,Vector2(10,242),"战前整备",HORIZONTAL_ALIGNMENT_LEFT,-1,14,GOLD)
 		hud.draw_rect(Rect2(4, 32, 57, 22 + 18 * model.preview.size()), INK)
 		hud.draw_string(FONT, Vector2(10, 47), "来敌", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, GOLD)
 		for i in model.preview.size():
@@ -622,6 +722,53 @@ func _paint_hud() -> void:
 			var item = model.reserve[i]
 			var texture := bell if item.type == "chime" else fruit_textures[int(item.kind)]
 			hud.draw_texture_rect(texture, Rect2(at - Vector2(8, 8), Vector2(16, 16)), false)
+
+func _paint_tool(rect: Rect2, caption: String, shears: bool) -> void:
+	hud.draw_rect(rect, Color("#334d54"))
+	hud.draw_rect(rect, Color("#bca879"), false)
+	if shears:
+		_draw_shears(hud, rect.get_center() - Vector2(0,7))
+	else:
+		hud.draw_texture_rect(bell, Rect2(rect.get_center()-Vector2(7,16),Vector2(14,16)),false)
+	hud.draw_string(FONT,rect.position+Vector2(0,30),caption,HORIZONTAL_ALIGNMENT_CENTER,int(rect.size.x),10,PAPER)
+
+func _draw_shears(canvas: CanvasItem, at: Vector2) -> void:
+	for side in [-1,1]:
+		canvas.draw_line(at + Vector2(-side*6,-5), at+Vector2(side*4,4),PAPER,2)
+		canvas.draw_circle(at+Vector2(side*5,5),3,GOLD)
+		canvas.draw_circle(at+Vector2(side*5,5),1,INK)
+
+func _paint_seed_bar() -> void:
+	hud.draw_rect(Rect2(0,226,480,44), INK)
+	hud.draw_rect(Rect2(0,226,480,2), Color("#97b289"))
+	var index := 0
+	for card in model.seed_cards:
+		if not card.unlocked:
+			continue
+		var rect := _garden_card_rect(index)
+		var kind := int(card.kind)
+		hud.draw_rect(rect,Color("#3e5e55"))
+		hud.draw_rect(rect,Color("#9bb69a"),false)
+		hud.draw_texture_rect(fruit_textures[kind],Rect2(rect.position+Vector2(4,3),Vector2(18,17)),false)
+		if not card.ready:
+			var height := ceilf(32 * card.cooldown_rem / card.cooldown_max)
+			hud.draw_rect(Rect2(rect.position+Vector2(1,33-height),Vector2(58,height)),Color("#152139ba"))
+		hud.draw_string(FONT,rect.position+Vector2(24,15),"0G",HORIZONTAL_ALIGNMENT_LEFT,-1,10,GOLD)
+		if not card.ready:
+			hud.draw_string(FONT,rect.position+Vector2(38,15),"%ds" % ceili(card.cooldown_rem),HORIZONTAL_ALIGNMENT_RIGHT,19,10,PAPER)
+		hud.draw_string(FONT,rect.position+Vector2(1,30),SEED_NAMES[kind],HORIZONTAL_ALIGNMENT_CENTER,58,10,PAPER)
+		index += 1
+	if _has_chime():
+		_paint_tool(CHIME_RECT,"拖风铃",false)
+	if model.hybrid_craft_enabled:
+		var glow := GOLD if model.cores > 0 else PAPER
+		hud.draw_string(FONT,Vector2(311,243),"嫁接灵感  %d/2" % model.cores,HORIZONTAL_ALIGNMENT_LEFT,-1,11,glow)
+		for i in 2:
+			var cell := Rect2(312+i*49,249,46,11)
+			hud.draw_rect(cell, Color("#513b62"))
+			hud.draw_rect(Rect2(cell.position+Vector2.ONE,Vector2(roundf(44*clampf((model.inspiration-i*100)/100,0,1)),9)), Color("#cf9bea"))
+			hud.draw_rect(cell,glow,false)
+	_paint_tool(SHEARS_RECT,"园艺剪" if model.shears_cooldown <= 0 else "%.1fs" % model.shears_cooldown,true)
 
 func _stamp(texture: Texture2D, center: Vector2, scale: Vector2 = Vector2.ONE, tint := Color.WHITE) -> void:
 	var extent := (texture.get_size() * scale).round()
@@ -744,6 +891,22 @@ func _paint_world() -> void:
 		world.draw_rect(Rect2(petal.round(),Vector2(2,1)),Color("#fff4dbad"))
 	for zone in model.juice_zones:
 		_paint_juice(zone)
+	if model.basket_enabled:
+		var at := _vec(model.basket_pos)
+		# The receiving shelf extends the cottage eave to the core collision point.
+		world.draw_rect(Rect2(56,105,53,3),Color("#764b40"))
+		world.draw_rect(Rect2(56,103,55,2),Color("#c58657"))
+		world.draw_rect(Rect2(57,108,3,8),Color("#966443"))
+		world.draw_line(Vector2(60,113),Vector2(69,108),Color("#89583d"),2)
+		for dx in [-9,9]:
+			world.draw_line(at+Vector2(dx,-10),at+Vector2(dx,-4),Color("#835c46"))
+
+		var warm: bool = model.bodies.any(func(b): return b.stage > 0 and b.velocity[0] < 0 and _vec(b.pos).distance_to(at) < 52)
+		if warm:
+			world.draw_circle(at,17,Color("#ffdf8544"))
+		_stamp(basket_sprite,at)
+		if warm:
+			world.draw_line(at-Vector2(11,4),at+Vector2(11,-4),GOLD,2)
 	if model.cauldron != null:
 		_paint_cauldron()
 	if model.lulucy:
@@ -775,6 +938,9 @@ func _paint_world() -> void:
 				var geometry: Dictionary = model.slot_geometry[i]
 				var hook := _vec(geometry.hook)
 				var angle := -float(geometry.sway_angle)
+				if geometry.is_being_gnawed:
+					center.x += roundf(3*sin(elapsed*92+i))
+					angle += 0.12*sin(elapsed*92+i)
 				world.draw_set_transform(hook, angle)
 				world.draw_line(Vector2.ZERO, Vector2(0, hook.distance_to(center)), Color("#316b46"), 2)
 				world.draw_rect(Rect2(-3, 6, 3, 2), Color("#93ba55"))
@@ -782,6 +948,12 @@ func _paint_world() -> void:
 				world.draw_set_transform(center.round(), angle)
 				_stamp_item(item, Vector2.ZERO, i)
 				world.draw_set_transform(Vector2.ZERO)
+				if geometry.is_being_gnawed or geometry.vine_hp < geometry.vine_max_hp:
+					var bar := Rect2(hook.x-15,hook.y-14,30,6)
+					world.draw_rect(bar,INK)
+					world.draw_rect(Rect2(bar.position+Vector2.ONE,Vector2(ceilf(28*geometry.vine_hp/geometry.vine_max_hp),4)),Color("#ff484e") if geometry.is_being_gnawed else GREEN)
+					if not geometry.is_being_gnawed:
+						_sparkle(bar.end+Vector2(3,-6),GREEN)
 			else:
 				_stamp_item(item, center, i)
 	for bait in model.baits:
@@ -891,11 +1063,17 @@ func _paint_world() -> void:
 	if model.hellhound.present:
 		_paint_hellhound(model.hellhound)
 	if dragged_item >= 0:
-		_stamp_item(drag_item, mouse - world.position, -1)
+		if dragged_item == SHEARS:
+			_draw_shears(world, mouse-world.position)
+		else:
+			_stamp_item(drag_item, mouse - world.position, -1)
 		var target := _slot_near(mouse,24)
 		var preview = _merge_preview(target)
 		if preview != null:
-			var at := _fruit_center(target).round() + Vector2(-50,17)
+			var silhouette := _fruit_center(target).round()
+			_stamp(fruit_flashes[int(preview.kind)], silhouette, Vector2.ONE*1.25, Color("#ffe5a4"))
+			_stamp(fruit_textures[int(preview.kind)], silhouette)
+			var at := silhouette + Vector2(-50,17)
 			world.draw_rect(Rect2(at,Vector2(100,24)), INK)
 			world.draw_rect(Rect2(at,Vector2(100,24)), GOLD, false)
 			_stamp(fruit_textures[int(preview.kind)], at+Vector2(13,12))
@@ -1126,6 +1304,16 @@ func _paint_swing_fan(at: Vector2, opacity: float) -> void:
 func _effect(event: Array, combo_hit := false) -> void:
 	var pos := _vec(event[1])
 	match event[0]:
+		"basket":
+			var gold := int(event[3])
+			effects.append({"pos":pos+Vector2(12,-8),"text":"+%dG" % gold if gold else "0G","giant":gold>=30,"color":GOLD if gold else PAPER,"until":elapsed+0.94})
+			if gold >= 30:
+				effects.append({"pos":pos,"brew":2,"until":elapsed+0.9})
+			audio.play("coins" if gold >= 30 else ("coin" if gold else "reject"))
+		"vine_withered", "vine_sheared":
+			_debris(pos,GREEN,14)
+			_debris(pos,Color("#ba853f"),7)
+			audio.play("wither" if event[0]=="vine_withered" else "gnaw")
 		"brew":
 			effects.append({"pos":pos,"brew":event[2],"until":elapsed+0.9})
 			effects.append({"pos":pos+Vector2(16,2),"text":"+%d%%" % event[3],"color":PAPER,"giant":false,"until":elapsed+0.6})

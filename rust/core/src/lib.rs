@@ -1,5 +1,8 @@
 use std::collections::VecDeque;
 
+use garden::Trick;
+mod garden;
+pub use garden::{SeedCard, BASKET, BASKET_RADIUS};
 mod spring;
 pub use spring::{ConveyorCard, Master, CAULDRON, SONIC_RADIUS};
 mod crops;
@@ -178,6 +181,9 @@ impl VineSway {
 
 #[derive(Debug, Clone, Copy)]
 pub struct SlotSnapshot {
+    pub vine_hp: f32,
+    pub vine_max_hp: f32,
+    pub is_being_gnawed: bool,
     pub hook: Point,
     pub fruit_center: Point,
     pub item: Option<SlotItem>,
@@ -188,6 +194,17 @@ pub struct SlotSnapshot {
 
 #[derive(Debug, Clone, Copy)]
 pub struct OrchardSnapshot {
+    pub seed_cards: [SeedCard; 4],
+    pub shears_enabled: bool,
+    pub shears_cooldown: f32,
+    pub inspiration: f32,
+    pub cores: u8,
+    pub hybrid_craft_enabled: bool,
+    pub card_drag_active: bool,
+    pub basket_enabled: bool,
+    pub basket_pos: Point,
+    pub stage_gold: u32,
+    pub result_gold_earned: u32,
     pub level: LevelId,
     pub phase: Phase,
     pub wave: usize,
@@ -212,6 +229,9 @@ pub struct Body {
     heavy_hits: u8,
     angled: bool,
     harvested: bool,
+    premium: bool,
+    contacts: Vec<u32>,
+    basket_return: bool,
     pub id: u32,
     pub kind: FruitKind,
     pub stage: Stage,
@@ -409,6 +429,9 @@ pub enum Phase {
 
 #[derive(Debug)]
 pub enum VfxEvent {
+    VineWithered(Point),
+    VineSheared(Point),
+    Basket(Point, Stage, u32),
     CauldronFeed(Point, Stage, u8, bool),
     CauldronFull(Point),
     FrogJump(Point),
@@ -575,6 +598,16 @@ pub struct RunStats {
 }
 
 pub struct Orchard {
+    gold_settled: bool,
+    pub inspiration: f32,
+    pub stage_gold: u32,
+    pub card_drag_active: bool,
+    drag_fraction: u8,
+    seed_cd: [u32; 4],
+    shears_cd: u32,
+    trick_cd: [u32; 5],
+    vine_hp: [f32; 6],
+    heal_delay: [u32; 6],
     pub phase: Phase,
     pub wave: usize,
     pub protagonist: Protagonist,
@@ -597,7 +630,6 @@ pub struct Orchard {
     pub cards: Vec<ConveyorCard>,
     dispatch_tick: u32,
     dispatch_count: u32,
-    reinforced: bool,
     level: &'static LevelDef,
     vines: [VineSway; SLOTS.len()],
     seed: u64,
@@ -641,6 +673,16 @@ impl Orchard {
                 invulnerability_ticks: 0,
                 hit_flash: 0,
             },
+            gold_settled: false,
+            inspiration: 0.,
+            stage_gold: 0,
+            card_drag_active: false,
+            drag_fraction: 0,
+            seed_cd: if sandbox { [0; 4] } else { [0, 360, 720, 0] },
+            shears_cd: 0,
+            trick_cd: [0; 5],
+            vine_hp: [100.; 6],
+            heal_delay: [0; 6],
             unlocked_slots: SLOTS.len(),
             slots,
             reserve: Vec::new(),
@@ -658,13 +700,12 @@ impl Orchard {
             companion_unlocked: level.companion_enabled,
             stats: RunStats::default(),
             master: level.companion_enabled.then_some(Master::Hellhound),
-            alchemy,
+            alchemy: alchemy || matches!(id, LevelId::T4 | LevelId::T5),
             sonic_waves: Vec::new(),
             cauldron_fill: 0,
             cards: Vec::new(),
             dispatch_tick: 0,
             dispatch_count: 0,
-            reinforced: false,
             vines: [VineSway::default(); SLOTS.len()],
             seed,
             elapsed: 0,
@@ -672,6 +713,9 @@ impl Orchard {
             spawned: vec![0; level.waves.first().map_or(1, |wave| wave.spawns.len())],
             next_id: 1,
         };
+        if id == LevelId::T4 {
+            orchard.reserve.push(SlotItem::Chime { cooldown: 0 });
+        }
         if sandbox {
             orchard.reserve.push(SlotItem::Fruit(Fruit {
                 kind: FruitKind::BounceMelon,
@@ -704,6 +748,19 @@ impl Orchard {
     }
 
     pub fn equip_chime(&mut self, slot: usize) -> bool {
+        if self.level.id == LevelId::T4
+            && self.phase == Phase::Battle
+            && matches!(self.slots.get(slot), Some(None))
+        {
+            if let Some(i) = self
+                .reserve
+                .iter()
+                .position(|s| matches!(s, SlotItem::Chime { .. }))
+            {
+                self.slots[slot] = Some(self.reserve.remove(i));
+                return true;
+            }
+        }
         if slot >= SLOTS.len() || !self.can_configure() || self.level.initial_chime_slot.is_none() {
             return false;
         }
@@ -713,6 +770,8 @@ impl Orchard {
             .position(|item| matches!(item, Some(SlotItem::Chime { .. })))
         {
             self.slots.swap(from, slot);
+            self.vine_hp.swap(from, slot);
+            self.heal_delay.swap(from, slot);
         } else if let Some(index) = self
             .reserve
             .iter()
@@ -734,6 +793,17 @@ impl Orchard {
         let offset = sway.offset();
         let item = self.slots[slot];
         SlotSnapshot {
+            vine_hp: if matches!(item, Some(SlotItem::Fruit(_))) {
+                self.vine_hp[slot]
+            } else {
+                0.
+            },
+            vine_max_hp: 100.,
+            is_being_gnawed: matches!(item, Some(SlotItem::Fruit(_)))
+                && self
+                    .monsters
+                    .iter()
+                    .any(|m| m.hp > 0 && m.gnawing == Some(slot)),
             hook,
             fruit_center: Point::new(hook.x + offset.x, TRELLIS_Y + offset.y),
             item,
@@ -754,6 +824,17 @@ impl Orchard {
 
     pub fn snapshot(&self) -> OrchardSnapshot {
         OrchardSnapshot {
+            seed_cards: self.seed_cards(),
+            shears_enabled: self.garden_enabled(),
+            shears_cooldown: self.shears_cooldown(),
+            inspiration: self.inspiration,
+            cores: (self.inspiration / 100.) as u8,
+            hybrid_craft_enabled: self.hybrid_craft_enabled(),
+            card_drag_active: self.card_drag_active,
+            basket_enabled: self.basket_enabled(),
+            basket_pos: BASKET,
+            stage_gold: self.stage_gold,
+            result_gold_earned: self.result_gold_earned(),
             level: self.level.id,
             phase: self.phase,
             wave: self.wave,
@@ -777,18 +858,26 @@ impl Orchard {
         }
         let tray = SLOTS.len();
         match (from < tray, to < tray) {
-            (true, true) if self.slots[from].is_some() => self.slots.swap(from, to),
+            (true, true) if self.slots[from].is_some() => {
+                self.slots.swap(from, to);
+                self.vine_hp.swap(from, to);
+                self.heal_delay.swap(from, to);
+            }
             (true, false) if to - tray <= self.reserve.len() => {
                 let Some(item) = self.slots[from].take() else {
                     return false;
                 };
                 if let Some(spare) = self.reserve.get_mut(to - tray) {
                     self.slots[from] = Some(std::mem::replace(spare, item));
+                    self.vine_hp[from] = 100.;
+                    self.heal_delay[from] = 0;
                 } else {
                     self.reserve.push(item);
                 }
             }
             (false, true) if from - tray < self.reserve.len() => {
+                self.vine_hp[to] = 100.;
+                self.heal_delay[to] = 0;
                 let index = from - tray;
                 if let Some(item) = self.slots[to].as_mut() {
                     std::mem::swap(&mut self.reserve[index], item);
@@ -827,7 +916,14 @@ impl Orchard {
         if !self.active() || !vx.is_finite() {
             return false;
         }
-        self.harvest(slot, vx.clamp(-MAX_CUT_VX, MAX_CUT_VX), true)
+        self.harvest(
+            slot,
+            Point::new(
+                vx.clamp(-MAX_CUT_VX, MAX_CUT_VX),
+                if vx == 0. { 0. } else { SWIPE_DROP_SPEED },
+            ),
+            true,
+        )
     }
 
     pub fn click_cut(&mut self, point: Point) -> bool {
@@ -854,18 +950,30 @@ impl Orchard {
             view.cut_radius
                 .is_some_and(|radius| view.fruit_center.within_segment(from, to, radius))
         });
+        let vy = if self.basket_enabled() && vx < 0. && to.y < from.y {
+            -SWIPE_DROP_SPEED
+        } else if vx == 0. {
+            0.
+        } else {
+            SWIPE_DROP_SPEED
+        };
+        let velocity = Point::new(vx.clamp(-MAX_CUT_VX, MAX_CUT_VX), vy);
         targets
             .into_iter()
             .enumerate()
-            .filter(|&(slot, hit)| hit && self.cut_fruit_angled(slot, vx))
+            .filter(|&(slot, hit)| hit && self.harvest(slot, velocity, true))
             .count()
     }
 
     fn drop_fruit(&mut self, slot: usize, vx: f32) -> bool {
-        self.harvest(slot, vx, false)
+        self.harvest(
+            slot,
+            Point::new(vx, if vx == 0. { 0. } else { SWIPE_DROP_SPEED }),
+            false,
+        )
     }
 
-    fn harvest(&mut self, slot: usize, vx: f32, intentional: bool) -> bool {
+    fn harvest(&mut self, slot: usize, velocity: Point, intentional: bool) -> bool {
         if slot >= SLOTS.len() {
             return false;
         }
@@ -876,7 +984,7 @@ impl Orchard {
             return false;
         }
         let pos = Point::new(SLOTS[slot], TRELLIS_Y);
-        let velocity = Point::new(vx, if vx == 0. { 0. } else { SWIPE_DROP_SPEED });
+        let vx = velocity.x;
         let mut body = Body::new(self.id(), fruit.kind, fruit.stage(), pos, velocity);
         body.harvested = intentional;
         if fruit.kind == FruitKind::TwinApple {
@@ -936,7 +1044,12 @@ impl Orchard {
                 .push_back(VfxEvent::MonsterHit(enemy.pos, damage, false));
             if enemy.hp == 0 {
                 self.events.push_back(VfxEvent::MonsterDie(enemy.pos));
+                if self.hybrid_craft_enabled() {
+                    self.charge(2.);
+                }
             }
+
+            self.trick(Trick::Bat);
             self.protagonist.home_run_cooldown = HOME_RUN_COOLDOWN;
             self.protagonist.invulnerability_ticks = HOME_RUN_IFRAMES;
             return true;
@@ -964,19 +1077,30 @@ impl Orchard {
             return false;
         };
 
-        let body = if parked {
+        let basket_enabled = self.basket_enabled();
+        let index = if parked {
             let mut body = self.barricades.remove(index).body;
             body.rolling = true;
             self.bodies.push(body);
-            self.bodies.last_mut().unwrap()
+            self.bodies.len() - 1
         } else {
-            &mut self.bodies[index]
+            index
         };
+        let body = &mut self.bodies[index];
         body.heavy_hits = 0;
         body.energy_ratio = 1.;
         body.home_run = true;
         body.velocity = Point::new(HOME_RUN_SPEED, HOME_RUN_SPEED * SLOPE);
         body.home_run_lane_distance = 0.;
+        body.basket_return = false;
+        if basket_enabled && body.pos.x > BASKET.x && cursor.x < body.pos.x - 5. {
+            body.basket_return = true;
+            let dx = BASKET.x - body.pos.x;
+            let dy = BASKET.y - body.pos.y;
+            let length = dx.hypot(dy).max(1.);
+            body.velocity = Point::new(dx / length * HOME_RUN_SPEED, dy / length * HOME_RUN_SPEED);
+            body.rolling = false;
+        }
         body.hit.clear();
         self.protagonist.home_run_cooldown = HOME_RUN_COOLDOWN;
         self.protagonist.invulnerability_ticks = HOME_RUN_IFRAMES;
@@ -984,7 +1108,7 @@ impl Orchard {
             from: self.protagonist.position(),
             target: body.pos,
         });
-        if body.kind == FruitKind::Pinata {
+        if body.kind == FruitKind::Pinata && !body.basket_return {
             let pinata = self.bodies.remove(index);
             self.apple_rain(&pinata);
         }
@@ -992,6 +1116,7 @@ impl Orchard {
     }
 
     fn ring(&mut self, slot: usize) {
+        self.trick(Trick::Chime);
         self.slots[slot] = Some(SlotItem::Chime {
             cooldown: CHIME_COOLDOWN,
         });
@@ -1104,6 +1229,7 @@ impl Orchard {
     }
 
     fn launch_melon_rebound(&self, body: &mut Body, speed: f32) {
+        body.basket_return = false;
         let speed = if body.kind == FruitKind::CrownMelon {
             (speed * 1.18).min(690.)
         } else {
@@ -1250,7 +1376,10 @@ impl Orchard {
         }
         let old = body.pos;
         let radius = body.radius();
-        if body.rolling {
+        if body.basket_return {
+            body.pos.x += body.velocity.x * DT;
+            body.pos.y += body.velocity.y * DT;
+        } else if body.rolling {
             let traction = if Self::slippery(&self.juice_zones, old.x) {
                 2.8
             } else {
@@ -1287,7 +1416,7 @@ impl Orchard {
             body.pos.x += body.velocity.x * DT;
             body.pos.y += body.velocity.y * DT;
         }
-        if self.catch_in_cauldron(body, old) {
+        if self.catch_basket(body, old) || self.catch_in_cauldron(body, old) {
             return false;
         }
         if body.pos.x > 503. || body.pos.x < -24. {
@@ -1400,6 +1529,7 @@ impl Orchard {
             monster.knockback += if lid_broken { push.max(110.) } else { push };
             body.hit.push(id);
             monster.hit_by_fruit(body, body.damage(kind), &mut self.stats, &mut self.events);
+            self.fruit_contact(body, id);
             if body.stage == Stage::Small || body.near_shatter() {
                 return self.shatter(body);
             }
@@ -1551,18 +1681,15 @@ impl Orchard {
     }
 
     fn end_wave(&mut self) {
-        let Some(next) = self.level.waves.get(self.wave) else {
+        if self.wave >= self.level.waves.len() {
             self.phase = Phase::Victory;
             return;
         };
-        self.phase = Phase::Reinforcement;
         self.bodies.clear();
         self.barricades.clear();
         self.juice_zones.clear();
         self.baits.clear();
-        if next.reinforcement.is_none() || self.reinforced {
-            self.advance_wave();
-        }
+        self.advance_wave();
     }
 
     fn update_barricades(&mut self) {
@@ -1704,6 +1831,40 @@ impl Orchard {
         if !self.active() {
             return;
         }
+        self.drag_fraction += if self.card_drag_active { 7 } else { 20 };
+        if self.drag_fraction < 20 {
+            return;
+        }
+        self.drag_fraction -= 20;
+        self.tick_garden();
+        let events_start = self.events.len();
+        self.battle_tick();
+        if self.hybrid_craft_enabled() {
+            let mut kills = 0;
+            let mut oil = false;
+            let mut zoom = false;
+            for event in self.events.range(events_start..) {
+                match event {
+                    VfxEvent::MonsterDie(_) => kills += 1,
+                    VfxEvent::FragileBurst(_) => oil = true,
+                    VfxEvent::Zoomies(..) => zoom = true,
+                    _ => {}
+                }
+            }
+            self.charge(2. * kills as f32);
+            if oil {
+                self.trick(Trick::Oil);
+            }
+            if zoom {
+                self.trick(Trick::Zoom);
+            }
+        }
+        if !self.active() {
+            self.card_drag_active = false;
+        }
+    }
+
+    fn battle_tick(&mut self) {
         let sandbox = self.phase == Phase::Sandbox;
         let level = self.level;
         let groups = if sandbox {
@@ -1759,6 +1920,7 @@ impl Orchard {
         }
         self.advance_sonic_waves();
         self.move_monsters();
+        self.update_vine_health();
         self.update_companion();
         let mut bodies = std::mem::take(&mut self.bodies).into_iter();
         while let Some(mut body) = bodies.next() {
@@ -1853,6 +2015,8 @@ mod tests_v04;
 mod tests_v041;
 #[cfg(test)]
 mod tests_v06;
+#[cfg(test)]
+mod tests_v07;
 
 #[cfg(test)]
 mod tests {
@@ -2378,23 +2542,12 @@ mod tests {
     }
 
     #[test]
-    fn all_slots_start_open_and_t2_grants_one_plant_between_waves() {
-        let mut orchard = Orchard::new(LevelId::T2, 0);
-        assert_eq!(orchard.unlocked_slots, 6);
-        assert_eq!(orchard.phase, Phase::Prep);
-        assert!(orchard.swap_plants(0, 1));
-        assert!(orchard.start_battle());
-        orchard.end_wave();
-        assert_eq!(orchard.phase, Phase::Reinforcement);
-        let elapsed = orchard.elapsed;
-        orchard.step();
-        assert_eq!(orchard.elapsed, elapsed);
-        assert!(!orchard.swap_plants(1, 0));
-        assert!(!orchard.equip_plant(2, FruitKind::BounceMelon));
-        assert!(orchard.equip_plant(0, FruitKind::BounceMelon));
-        assert_eq!(orchard.slots.iter().flatten().count(), 5);
-        assert_eq!((orchard.phase, orchard.wave), (Phase::Battle, 2));
-        assert!(!orchard.equip_plant(3, FruitKind::RedApple));
+    fn t2_starts_next_wave_without_a_pause() {
+        let mut g = Orchard::new(LevelId::T2, 0);
+        g.start_battle();
+        g.end_wave();
+        assert_eq!((g.phase, g.wave), (Phase::Battle, 2));
+        assert_eq!(g.slots.iter().flatten().count(), 1);
     }
 
     #[test]

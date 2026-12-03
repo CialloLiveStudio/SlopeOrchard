@@ -10,6 +10,9 @@ impl Body {
             velocity,
             angled: velocity.x != 0.,
             harvested: false,
+            premium: kind.parents().is_some(),
+            contacts: Vec::new(),
+            basket_return: false,
             energy_ratio: 1.,
             heavy_hits: 0,
             bounces: 0,
@@ -189,6 +192,8 @@ impl Orchard {
                 i += 1;
                 continue;
             }
+            let id = m.id;
+            self.fruit_contact(body, id);
             body.passengers.push(self.monsters.remove(i));
             if body.kind == Bubble {
                 self.events.push_back(VfxEvent::BubbleSwallow(body.pos));
@@ -219,6 +224,8 @@ impl Orchard {
             body.bounces += 1;
             body.combo_bounces += 1;
             body.trellis_contacts = 0;
+            let id = m.id;
+            self.fruit_contact(body, id);
             self.melon_bounce_event(body, true);
         }
     }
@@ -226,7 +233,10 @@ impl Orchard {
     pub(super) fn move_toy(&mut self, body: &mut Body) -> bool {
         use FruitKind::*;
         let old = body.pos;
-        if body.rolling {
+        if body.basket_return {
+            body.pos.x += body.velocity.x * DT;
+            body.pos.y += body.velocity.y * DT;
+        } else if body.rolling {
             body.velocity.x = (body.velocity.x + 115. * DT).min(body.roll_speed_cap());
             body.velocity.y = body.velocity.x * SLOPE;
             body.pos.x += body.velocity.x * DT;
@@ -245,7 +255,7 @@ impl Orchard {
                 self.hit_trellis(body, old);
             }
         }
-        if self.catch_in_cauldron(body, old) {
+        if self.catch_basket(body, old) || self.catch_in_cauldron(body, old) {
             return false;
         }
         if body.pos.x > 503. || body.pos.x < -24. {

@@ -30,8 +30,6 @@ pub struct SpawnGroup {
 
 #[derive(Debug, Clone, Copy)]
 pub struct WaveDef {
-    /// Suggested crop for the extra seed granted on entry to this wave.
-    pub reinforcement: Option<FruitKind>,
     pub spawns: &'static [SpawnGroup],
 }
 
@@ -136,15 +134,12 @@ static T1: LevelDef = LevelDef {
     companion: None,
     waves: &[
         WaveDef {
-            reinforcement: None,
             spawns: &[group(120, 386, 35, 5, &[GreenSlime])],
         },
         WaveDef {
-            reinforcement: None,
             spawns: &[group(100, 305, 48, 7, &[GreenSlime])],
         },
         WaveDef {
-            reinforcement: None,
             spawns: &[
                 group(100, 270, 30, 4, &[GreenSlime]),
                 group(1210, 1, 45, 1, &[WildHellhound]),
@@ -168,26 +163,19 @@ static T2: LevelDef = LevelDef {
     id: LevelId::T2,
     mode: StageMode::StandardPrep,
     display_name: "节奏压测",
-    initial_plants: &[
-        (0, RedApple),
-        (2, BounceMelon),
-        (4, BowlingPumpkin),
-        (5, RedApple),
-    ],
+    initial_plants: &[(0, RedApple)],
     available_plants: &[RedApple, BounceMelon, BowlingPumpkin],
     initial_chime_slot: None,
     companion_enabled: true,
     companion: Some(COMPANION),
     waves: &[
         WaveDef {
-            reinforcement: None,
             spawns: &[
                 group(0, 78, 100, 6, &[GreenSlime]),
                 group(100, 229, 60, 9, &[GreenSlime, IronBoar, Shield, GreenSlime]),
             ],
         },
         WaveDef {
-            reinforcement: Some(BounceMelon),
             spawns: &[group(
                 90,
                 240,
@@ -197,7 +185,6 @@ static T2: LevelDef = LevelDef {
             )],
         },
         WaveDef {
-            reinforcement: None,
             spawns: &[group(
                 70,
                 210,
@@ -218,15 +205,9 @@ static T2: LevelDef = LevelDef {
 static T3: LevelDef = LevelDef {
     id: LevelId::T3,
     display_name: "炼金大锅",
-    initial_plants: &[
-        (0, RedApple),
-        (2, SlimeBerry),
-        (3, BowlingPumpkin),
-        (5, BounceMelon),
-    ],
+    initial_plants: &[(0, RedApple)],
     initial_chime_slot: None,
     waves: &[WaveDef {
-        reinforcement: None,
         spawns: &[group(0, 260, 75, u32::MAX, &[GreenSlime, IronBoar, Shield])],
     }],
     ..T4
@@ -237,6 +218,7 @@ static T5: LevelDef = LevelDef {
     mode: StageMode::Conveyor,
     display_name: "传送带狂欢",
     initial_plants: &[],
+    initial_chime_slot: Some(3),
     ..T4
 };
 
@@ -245,20 +227,13 @@ static T4: LevelDef = LevelDef {
     id: LevelId::T4,
     mode: StageMode::StandardPrep,
     display_name: "蛙噪蜂扰",
-    initial_plants: &[
-        (0, RedApple),
-        (1, SlimeBerry),
-        (2, BounceMelon),
-        (4, BowlingPumpkin),
-        (5, SlimeBerry),
-    ],
+    initial_plants: &[(0, RedApple)],
     available_plants: &[RedApple, BounceMelon, BowlingPumpkin, SlimeBerry],
-    initial_chime_slot: Some(3),
+    initial_chime_slot: None,
     companion_enabled: true,
     companion: Some(COMPANION),
     waves: &[
         WaveDef {
-            reinforcement: None,
             spawns: &[group(
                 170,
                 145,
@@ -268,7 +243,6 @@ static T4: LevelDef = LevelDef {
             )],
         },
         WaveDef {
-            reinforcement: None,
             spawns: &[group(
                 45,
                 120,
@@ -278,13 +252,12 @@ static T4: LevelDef = LevelDef {
             )],
         },
         WaveDef {
-            reinforcement: None,
             spawns: &[
                 group(
                     30,
                     72,
                     59,
-                    30,
+                    34,
                     &[IronBoar, JumpFrog, GreenSlime, Shield, FruitBee],
                 ),
                 group(480, 92, 180, 8, &[FruitBee, FruitBee, JumpFrog]),

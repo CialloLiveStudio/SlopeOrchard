@@ -22,6 +22,11 @@ var unlocked := not OS.has_feature("web")
 
 func _ready() -> void:
 	sounds = {
+		"gnaw": _sample(0.06, 760, 190, 0.78),
+		"wither": _sample(0.23, 650, 70, 0.7),
+		"reject": _sample(0.16, 175, 65, 0.2),
+		"coin": _phrase([88,95],0.06,false),
+		"coins": _phrase([88,95,90,97,100],0.055,false),
 		"croak": _sample(0.17,172.0,68.0,0.19,true),
 		"card": _sample(0.055,470.0,630.0,0.02),
 		"synthesis": _sample(0.21, 830.0, 1660.0, 0.0, true),

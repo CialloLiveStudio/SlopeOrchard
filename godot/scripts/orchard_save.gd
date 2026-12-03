@@ -45,6 +45,12 @@ func commit(changed: bool) -> void:
 	if not written or DirAccess.rename_absolute(path + ".tmp", path) != OK:
 		push_warning("Could not commit orchard save")
 
+func settle(bridge: RefCounted, stage := "", surviving_hp := 0) -> void:
+	var changed: bool = journal.settle_gold(bridge)
+	if surviving_hp > 0:
+		changed = journal.record_clear(stage,surviving_hp) or changed
+	commit(changed)
+
 func collected(id: int) -> bool:
 	# JSON.parse_string stores JSON numbers as floats. Array.has is type-sensitive.
 	return float(id) in data.fruits or float(id) in data.companions

@@ -16,10 +16,10 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
             (Phase::Prep, 0, 0)
         );
         assert!(!game.cut_fruit(1));
-        assert!(game.graft_plants(1, 2));
+        assert!(!game.graft_plants(1, 2));
         assert!(!game.set_hellhound(false));
         assert!(game.set_lulucy(true));
-        assert!(game.swap_plants(2, 1));
+        assert!(!game.swap_plants(2, 1));
         assert!(game.start_battle());
         assert!(!game.start_battle() && !game.retry(true));
         assert!(!game.set_hellhound(true) && !game.set_lulucy(true));
@@ -39,9 +39,9 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
             (0, 1, MAX_HP)
         );
         assert!(matches!(
-            game.slots[1],
+            game.slots[0],
             Some(SlotItem::Fruit(Fruit {
-                kind: FruitKind::Bubble,
+                kind: FruitKind::RedApple,
                 age: 0
             }))
         ));

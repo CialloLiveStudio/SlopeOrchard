@@ -1,5 +1,13 @@
 extends RefCounted
 
+const BASKET_COLORS := {"o":"#513640","w":"#99623f","s":"#bf8250","h":"#f5c475","d":"#593c36"}
+const BASKET := [
+	".....oooooooooooo.....","...oohhhhhhhhhhhhoo...","..ohhddddddddddddhho..",
+	".ohddddddddddddddddho.","ohhhhhhhhhhhhhhhhhhhho","owsssssssssssssssssswo",
+	".oswhhswhhswhhswhhswo.",".owsssssssssssssssswo.","..oswhhswhhswhhswhso..",
+	"..owsssssssssssssswo..","...owhhswhhswhhswwo...","....oooooooooooooo...."
+]
+
 const FROG_COLORS := {"O":"#243d38","G":"#6fb840","D":"#477a3a","A":"#ffc258","W":"#fff5c9"}
 const FROG := [
 	"..OOO...OOO.......","..OWOO.OWOO.......",".OGOGOGGOOGO......",

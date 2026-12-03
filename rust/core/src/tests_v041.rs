@@ -15,42 +15,37 @@ fn toy(kind: FruitKind, stage: Stage, x: f32) -> Body {
 
 #[test]
 fn all_ten_recipes_preview_merge_regrow_split_and_reject_a_third_parent() {
-    for level in [LevelId::T4, LevelId::Sandbox] {
-        let mut seen = Vec::new();
-        for a in FruitKind::SEEDS {
-            for b in FruitKind::SEEDS {
-                let recipe = a.combine(b).unwrap();
-                assert_eq!(b.combine(a), Some(recipe));
-                if !seen.contains(&recipe) {
-                    seen.push(recipe);
-                }
-                let mut game = Orchard::with_progress(level, 2, true);
-                game.equip_plant(0, a);
-                game.equip_plant(1, b);
-                assert_eq!(game.preview_graft(PlantSource::Slot(0), 1), Some(recipe));
-                assert!(game.graft_plants(0, 1));
-                assert!(game.slots[0].is_none());
-                assert!(matches!(game.events.back(), Some(VfxEvent::Synthesis(..))));
-                assert!(!game.graft_plants(1, 2) && !game.merge(PlantSource::Seed(a), 1));
-                assert!(game.split_or_clear(1));
-                assert!(game.graft_plants(0, 1));
-                let Some(SlotItem::Fruit(f)) = &mut game.slots[1] else {
-                    panic!()
-                };
-                assert_eq!(f.kind, recipe);
-                f.age = f.growth_ticks();
-                if level == LevelId::T4 {
-                    game.start_battle();
-                    assert!(!game.split_or_clear(1));
-                }
-                assert!(game.cut_fruit(1));
-                assert!(
-                    matches!(game.slots[1],Some(SlotItem::Fruit(f)) if f.kind == recipe && f.age == 0)
-                );
+    let level = LevelId::Sandbox;
+    let mut seen = Vec::new();
+    for a in FruitKind::SEEDS {
+        for b in FruitKind::SEEDS {
+            let recipe = a.combine(b).unwrap();
+            assert_eq!(b.combine(a), Some(recipe));
+            if !seen.contains(&recipe) {
+                seen.push(recipe);
             }
+            let mut game = Orchard::with_progress(level, 2, true);
+            game.equip_plant(0, a);
+            game.equip_plant(1, b);
+            assert_eq!(game.preview_graft(PlantSource::Slot(0), 1), Some(recipe));
+            assert!(game.graft_plants(0, 1));
+            assert!(game.slots[0].is_none());
+            assert!(matches!(game.events.back(), Some(VfxEvent::Synthesis(..))));
+            assert!(!game.graft_plants(1, 2) && !game.merge(PlantSource::Seed(a), 1));
+            assert!(game.split_or_clear(1));
+            assert!(game.graft_plants(0, 1));
+            let Some(SlotItem::Fruit(f)) = &mut game.slots[1] else {
+                panic!()
+            };
+            assert_eq!(f.kind, recipe);
+            f.age = f.growth_ticks();
+            assert!(game.cut_fruit(1));
+            assert!(
+                matches!(game.slots[1],Some(SlotItem::Fruit(f)) if f.kind == recipe && f.age == 0)
+            );
         }
-        assert_eq!(seen.len(), 10);
     }
+    assert_eq!(seen.len(), 10);
 }
 
 #[test]

@@ -73,7 +73,7 @@ func _run() -> void:
 	game.queue_free()
 	await create_timer(0.15).timeout
 	if failures == 0:
-		print("Slope Orchard v0.6.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, companions and audio.")
+		print("Slope Orchard v0.7.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, single master, audio, live cards, shears, chime, slow motion, grafting and gold settlement.")
 	quit(0 if failures == 0 else 1)
 
 func _check_disk_save() -> void:
@@ -89,6 +89,27 @@ func _check_disk_save() -> void:
 	var restored := SaveStore.new(true,path)
 	_check(restored.data == first.data and restored.collected(10) and restored.collected(14)
 		and restored.continue_stage() == "t2" and restored.data.muted, "Desktop save round trip")
+	var legacy: String = restored.journal.encode().replace('"gold":0,', "")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(legacy)
+	file.close()
+	var upgraded := SaveStore.new(true,path)
+	_check(upgraded.data.gold == 0 and upgraded.collected(10), "Legacy profile lost collection")
+	var bridge: RefCounted = ClassDB.instantiate("OrchardBridge")
+	bridge.start_level("t2")
+	bridge.start_battle()
+	for i in 850:
+		bridge.advance(0.25)
+		var state := _state(bridge)
+		if state.stage_gold == 0 and state.slots[0].stage == 2:
+			var xy: Array = state.slot_geometry[0].fruit_center
+			var center := Vector2(xy[0],xy[1])
+			bridge.slash_cut(center+Vector2(5,5),center,-30)
+		if state.stage == "Result":
+			break
+	upgraded.settle(bridge)
+	upgraded.settle(bridge)
+	_check(SaveStore.new(true,path).data.gold == 15,"Giant harvest, defeat payout and duplicate claim on disk")
 	DirAccess.remove_absolute(path)
 
 func _scene_pixel(frame: Image, at: Vector2i) -> Color:
@@ -194,41 +215,39 @@ func _check_campaign(game: Node) -> void:
 	game._restart("t1")
 	game.next_button.pressed.emit()
 	var bridge: RefCounted = game.bridge
-	var granted := false
+
 	for level in ["t1", "t2"]:
 		if level == "t2":
 			_check(game.model.stage == "Prep" and game.companion_button.visible, "T2 companion selection")
-			for i in game.slot_x.size():
-				if game.model.slots[i] != null:
-					bridge.equip_plant(i, 1)
 			game.next_button.pressed.emit()
 		var state: Dictionary
 		for frame in 3400:
 			state = _state(bridge)
 			if state.stage == "Result":
 				break
-			if state.phase == game.REINFORCEMENT:
-				game._refresh_model()
-				var slot: int = game.model.slots.find(null)
-				_drag(game, game.SEEDS + Vector2(game.SEED_STEP,0), game._fruit_center(slot), MOUSE_BUTTON_LEFT)
-				_check(game.model.phase == game.WAVE and game.model.slots[slot].kind == 1, "Grant placement must resume Battle")
-				granted = true
-			elif level == "t1":
+			if level == "t1":
 				_t1_cuts(bridge, state)
 			else:
+				for spec in [[2,1],[4,2],[1,1],[5,0],[3,1]]:
+					if state.slots[spec[0]] == null:
+						bridge.plant_seed_card(spec[1],spec[0])
 				for i in state.slots.size():
 					var item = state.slots[i]
-					if item != null and item.stage >= 1 and state.monsters.any(func(m): return absf(m.pos[0] - state.slot_x[i] - 11) < 24):
+					if item != null and item.stage >= 1:
 						bridge.cut_fruit(i)
+				for body in state.bodies:
+					if body.stage > 0 and state.monsters.any(func(m): return m.pos[0] > body.pos[0] and m.pos[0]-body.pos[0]<160):
+						bridge.trigger_home_run(body.pos[0],body.pos[1])
 			bridge.advance(0.10)
 			bridge.take_events()
 		game._refresh_model()
 		_check(game.model.phase == game.VICTORY, "Campaign victory in " + level)
 		_check(game.save.data.clears.get(level,0) == game.model.protagonist.hp, "Best hearts in " + level)
 		game.next_button.pressed.emit()
-	_check(granted and game.model.level_id == "t3" and not game.model.grafting, "T2 to T3 cauldron")
+	_check(game.model.level_id == "t3" and not game.model.grafting, "T2 to T3 cauldron")
 	game.next_button.pressed.emit()
-	for frame in 160:
+	bridge.plant_seed_card(3,2)
+	for frame in 250:
 		bridge.advance(0.2)
 		var state := _state(bridge)
 		if state.phase == game.VICTORY:
@@ -242,51 +261,62 @@ func _check_campaign(game: Node) -> void:
 
 func _check_grafts(game: Node) -> void:
 	var recipes := [[0,0,4],[1,1,5],[2,2,6],[3,3,7],[2,3,8],[0,2,9],[1,2,10],[1,3,11],[0,1,12],[0,3,13]]
-	for mode in ["t4", "sandbox"]:
-		game._restart(mode)
-		for recipe in recipes:
-			var expected: int = recipe[2]
-			for reverse in [false,true]:
-				var a: int = recipe[int(reverse)]
-				var b: int = recipe[1-int(reverse)]
-				var button := MOUSE_BUTTON_RIGHT if mode == "sandbox" else MOUSE_BUTTON_LEFT
-				game.bridge.equip_plant(0,a)
-				game.bridge.equip_plant(1,b)
-				game._refresh_model()
-				var target: Vector2 = game._fruit_center(1)
-				var seed: Vector2 = game.SEEDS + Vector2(a*game.SEED_STEP,0)
-				_mouse_button(game, seed if reverse else game._fruit_center(0), MOUSE_BUTTON_LEFT if reverse else button, true)
-				game.mouse = target
-				var hover = game._merge_preview(1)
-				_check(hover != null and hover.kind == expected and not hover.name.is_empty(), "Missing preview in "+mode)
-				_check(game.model.slots[1].kind == b, "Hover mutated the rack")
-				_mouse_button(game,target,MOUSE_BUTTON_LEFT if reverse else button,false)
-				var result: Dictionary = game.model.slots[1]
-				_check(result.kind == expected and hover != null and result.name == hover.name, "Preview/commit mismatch in "+mode)
-				_check(game.save.collected(expected), "Committed recipe missing from Almanac")
-				_check(game.effects.any(func(e): return e.has("merge_slot") and e.merge_slot == 1), "Missing synthesis feedback")
-				_drag(game, seed, target, MOUSE_BUTTON_LEFT)
-				_check(game.model.slots[1].kind == expected, "Third seed overwrote a hybrid")
-				_drag(game, target,target,MOUSE_BUTTON_RIGHT)
-				_check(int(game.model.slots[1].kind) in [a,b], "Right-click split failed")
-				_drag(game, target,seed,button)
-				_check(game.model.slots[1] == null, "Return to seed tray failed")
+	var mode := "sandbox"
+	game._restart(mode)
+	for recipe in recipes:
+		var expected: int = recipe[2]
+		for reverse in [false,true]:
+			var a: int = recipe[int(reverse)]
+			var b: int = recipe[1-int(reverse)]
+			var button := MOUSE_BUTTON_RIGHT if mode == "sandbox" else MOUSE_BUTTON_LEFT
+			game.bridge.equip_plant(0,a)
+			game.bridge.equip_plant(1,b)
+			game._refresh_model()
+			var target: Vector2 = game._fruit_center(1)
+			var seed: Vector2 = game.SEEDS + Vector2(a*game.SEED_STEP,0)
+			_mouse_button(game, seed if reverse else game._fruit_center(0), MOUSE_BUTTON_LEFT if reverse else button, true)
+			game.mouse = target
+			var hover = game._merge_preview(1)
+			_check(hover != null and hover.kind == expected and not hover.name.is_empty(), "Missing preview in "+mode)
+			_check(game.model.slots[1].kind == b, "Hover mutated the rack")
+			_mouse_button(game,target,MOUSE_BUTTON_LEFT if reverse else button,false)
+			var result: Dictionary = game.model.slots[1]
+			_check(result.kind == expected and hover != null and result.name == hover.name, "Preview/commit mismatch in "+mode)
+			_check(game.save.collected(expected), "Committed recipe missing from Almanac")
+			_check(game.effects.any(func(e): return e.has("merge_slot") and e.merge_slot == 1), "Missing synthesis feedback")
+			_drag(game, seed, target, MOUSE_BUTTON_LEFT)
+			_check(game.model.slots[1].kind == expected, "Third seed overwrote a hybrid")
+			_drag(game, target,target,MOUSE_BUTTON_RIGHT)
+			_check(int(game.model.slots[1].kind) in [a,b], "Right-click split failed")
+			_drag(game, target,seed,button)
+			_check(game.model.slots[1] == null, "Return to seed tray failed")
 	game._restart("t4")
-	var donor: Vector2 = game._fruit_center(1)
-	var base: Vector2 = game._fruit_center(2)
-	_drag(game,donor,base,MOUSE_BUTTON_LEFT)
-	_drag(game,game.SEEDS,donor,MOUSE_BUTTON_LEFT)
-	_drag(game,base,donor,MOUSE_BUTTON_LEFT,true)
-	_check(game.model.slots[1].kind == 11 and game.model.slots[2].kind == 0, "Shift drag swap")
+	_check(game.model.slots.count(null)==5 and not game.bridge.equip_plant(1,2),"T4 prep is master-only")
 	game.lulucy_button.pressed.emit()
-	_check(game.model.lulucy and not game.model.hellhound.present, "Exclusive Lulucy selection")
+	_check(game.model.lulucy and not game.model.hellhound.present,"Exclusive master")
 	game.next_button.pressed.emit()
-	_check(not game.companion_button.visible and not game.lulucy_button.visible and game.home_button.visible, "Battle controls locked")
-	_check(not game.bridge.swap_plants(1, 2) and not game.bridge.graft_plants(1, 2)
-		and not game.bridge.drop_seed(0,2) and not game.bridge.split_or_clear(1)
-		and not game.bridge.equip_plant(2, 3) and not game.bridge.set_lulucy(false), "Core Battle lock")
-	_drag(game, donor, base, MOUSE_BUTTON_LEFT, true)
-	_check(game.model.slots[1].kind == 11, "Battle drag moved a hybrid")
+	var at: Vector2 = game._garden_card_rect(0).get_center()
+	var target: Vector2 = game._fruit_center(5)
+	_mouse_button(game,at,MOUSE_BUTTON_LEFT,true)
+	_check(game.model.card_drag_active and not game.swiping,"Garden drag owns gesture")
+	_mouse_button(game,target,MOUSE_BUTTON_LEFT,false)
+	_check(not game.model.card_drag_active and game.model.slots[5].kind==0 and not game.model.seed_cards[0].ready,"Live planting")
+	_drag(game,game.SHEARS_RECT.get_center(),target,MOUSE_BUTTON_LEFT)
+	_check(game.model.slots[5]==null and game.model.shears_cooldown>0,"Live shears")
+	_drag(game,game.CHIME_RECT.get_center(),target,MOUSE_BUTTON_LEFT)
+	_check(game.model.slots[5].type=="chime","Reserve chime")
+	for frame in 80:
+		var bell: Vector2 = game._fruit_center(5)
+		game.bridge.click_cut(bell.x,bell.y)
+		game.bridge.advance(0.25)
+		game._refresh_model()
+		if game.model.cores >= 1:
+			break
+	_mouse_button(game,game._garden_card_rect(1).get_center(),MOUSE_BUTTON_LEFT,true)
+	var recipe = game._merge_preview(0)
+	_check(recipe != null and recipe.kind==12,"Charged live preview")
+	_mouse_button(game,game._fruit_center(0),MOUSE_BUTTON_LEFT,false)
+	_check(game.model.slots[0].kind==12 and game.model.cores==0,"Graft consumes one core")
 	var records: Dictionary = game.save.data.clears.duplicate()
 	game.start_stage("t4",true)
 	game.lulucy_button.pressed.emit()
@@ -298,6 +328,9 @@ func _check_grafts(game: Node) -> void:
 		var state := _state(game.bridge)
 		if state.stage == "Result":
 			break
+		for spec in [[2,3],[4,2],[1,1],[5,0],[3,1]]:
+			if state.slots[spec[0]] == null:
+				game.bridge.plant_seed_card(spec[1],spec[0])
 		for slot in state.slots.size():
 			var fruit = state.slots[slot]
 			if fruit != null and fruit.type == "fruit" and fruit.stage > 0 and state.monsters.any(func(m): return absf(m.pos[0] - state.slot_x[slot] - 10) < 24):
@@ -366,7 +399,6 @@ func _check_belt(game: Node) -> void:
 func _check_defeat(game: Node) -> void:
 	game._restart("t2")
 	game.companion_button.pressed.emit()
-	game.bridge.equip_plant(0, 1)
 	game.next_button.pressed.emit()
 	for direct in [true, false]:
 		for i in 1400:
@@ -382,5 +414,5 @@ func _check_defeat(game: Node) -> void:
 			game.next_button.pressed.emit()
 		else:
 			game.retry_button.pressed.emit()
-		_check(game.model.stage == ("Battle" if direct else "Prep") and game.model.slots[0].kind == 1
+		_check(game.model.stage == ("Battle" if direct else "Prep") and game.model.slots[0].kind == 0
 			and game.model.protagonist.hp == 5 and game.model.hellhound.present, "Retry restores chosen setup")

@@ -47,13 +47,12 @@ impl Orchard {
         matches!(self.phase, Phase::Prep | Phase::Sandbox)
     }
     pub fn can_deploy_lulucy(&self) -> bool {
-        self.alchemy && !matches!(self.level.id, LevelId::T1 | LevelId::T2 | LevelId::T3)
+        (self.alchemy || self.level.id == LevelId::Sandbox)
+            && !matches!(self.level.id, LevelId::T1 | LevelId::T2 | LevelId::T3)
     }
     pub fn available_plants(&self) -> &'static [FruitKind] {
-        if self.alchemy {
+        if self.grafting_unlocked() {
             &FruitKind::SEEDS
-        } else if self.level.id == LevelId::Sandbox {
-            &FruitKind::SEEDS[..3]
         } else {
             self.level.available_plants
         }
@@ -114,6 +113,8 @@ impl Orchard {
         };
         self.cards.remove(i);
         self.slots[slot] = Some(kind.into());
+        self.vine_hp[slot] = 100.;
+        self.heal_delay[slot] = 0;
         self.vines[slot].impulse(1.);
         true
     }
@@ -142,6 +143,9 @@ impl Orchard {
         };
         let bonus = base > 0 && body.home_run;
         let gain = base + if bonus { 10 } else { 0 };
+        if body.home_run {
+            self.trick(Trick::Bat);
+        }
         self.cauldron_fill = (self.cauldron_fill + gain).min(100);
         self.events
             .push_back(VfxEvent::CauldronFeed(CAULDRON, body.stage, gain, bonus));
@@ -261,8 +265,6 @@ impl Monster {
                     self.bite_cooldown = 36;
                     f.age = f.age.saturating_sub(120);
                     if f.age == 0 {
-                        self.spoiled += 1;
-                        self.gnawing = None;
                         events.push_back(VfxEvent::FruitRuined(
                             Point::new(SLOTS[i], TRELLIS_Y),
                             f.kind,
