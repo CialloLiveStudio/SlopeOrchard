@@ -100,20 +100,36 @@ impl Stage {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Fruit {
+    first_crop: bool,
     pub kind: FruitKind,
     pub age: u32,
 }
 
 impl Fruit {
     pub fn new(kind: FruitKind) -> Self {
-        Self { kind, age: 0 }
+        Self {
+            kind,
+            age: 0,
+            first_crop: false,
+        }
+    }
+
+    fn planted(kind: FruitKind) -> Self {
+        Self {
+            first_crop: true,
+            ..Self::new(kind)
+        }
     }
 
     pub fn growth_ticks(self) -> u32 {
-        self.kind.growth_ticks()
+        self.mature_ticks() + (self.kind.growth_ticks() - self.kind.mature_ticks())
     }
     pub fn mature_ticks(self) -> u32 {
-        self.kind.mature_ticks()
+        if self.first_crop {
+            (self.kind.mature_ticks() / 2 + 60).clamp(180, 300)
+        } else {
+            self.kind.mature_ticks()
+        }
     }
 
     pub fn stage(self) -> Stage {
@@ -128,13 +144,14 @@ impl Fruit {
     }
 
     pub fn hanging(self) -> bool {
-        self.age >= (self.mature_ticks() * 3).div_ceil(10)
+        self.first_crop || self.age >= (self.mature_ticks() * 3).div_ceil(10)
     }
 
     pub fn growth(self) -> f32 {
         let mature = self.mature_ticks();
         if self.age < mature {
-            0.5 * self.age as f32 / mature as f32
+            let initial = if self.first_crop { 0.38 } else { 0. };
+            initial + (0.5 - initial) * self.age as f32 / mature as f32
         } else {
             0.5 + 0.5 * (self.age - mature) as f32 / (self.growth_ticks() - mature) as f32
         }
@@ -348,12 +365,12 @@ impl MonsterKind {
 
     pub fn speed(self) -> f32 {
         match self {
-            Self::GreenSlime => 29.,
-            Self::IronBoar => 20.,
-            Self::Shield => 24.,
-            Self::WildHellhound => 48.,
-            Self::JumpFrog => 38.,
-            Self::FruitBee => 43.,
+            Self::GreenSlime => 29. * 0.85,
+            Self::IronBoar => 20. * 0.85,
+            Self::Shield => 24. * 0.85,
+            Self::WildHellhound => 48. * 0.85,
+            Self::JumpFrog => 38. * 0.85,
+            Self::FruitBee => 43. * 0.85,
         }
     }
 }
@@ -590,6 +607,8 @@ pub struct Assists {
 
 #[derive(Debug, Default)]
 pub struct RunStats {
+    pub first_enemy_tick: Option<u32>,
+    pub first_threat_tick: Option<u32>,
     /// Damage actually removed from enemy HP, excluding overkill and taming.
     pub fruits: [CombatContribution; FruitKind::COUNT],
     pub assists: Assists,
@@ -656,6 +675,7 @@ impl Orchard {
         let mut slots = [None; SLOTS.len()];
         for &(slot, kind) in level.initial_plants {
             slots[slot] = Some(SlotItem::Fruit(Fruit {
+                first_crop: false,
                 kind,
                 age: if sandbox { kind.growth_ticks() } else { 0 },
             }));
@@ -678,7 +698,7 @@ impl Orchard {
             stage_gold: 0,
             card_drag_active: false,
             drag_fraction: 0,
-            seed_cd: if sandbox { [0; 4] } else { [0, 360, 720, 0] },
+            seed_cd: if sandbox { [0; 4] } else { [0, 180, 360, 0] },
             shears_cd: 0,
             trick_cd: [0; 5],
             vine_hp: [100.; 6],
@@ -718,6 +738,7 @@ impl Orchard {
         }
         if sandbox {
             orchard.reserve.push(SlotItem::Fruit(Fruit {
+                first_crop: false,
                 kind: FruitKind::BounceMelon,
                 age: FruitKind::BounceMelon.growth_ticks(),
             }));
@@ -1007,7 +1028,7 @@ impl Orchard {
         } else {
             self.bodies.push(body);
         }
-        self.slots[slot] = (!self.conveyor()).then_some(SlotItem::Fruit(Fruit { age: 0, ..fruit }));
+        self.slots[slot] = (!self.conveyor()).then_some(SlotItem::Fruit(Fruit::new(fruit.kind)));
         for neighbor in [slot.wrapping_sub(1), slot + 1] {
             if neighbor < SLOTS.len() {
                 self.vines[neighbor].impulse(if neighbor < slot { -1.05 } else { 1.05 });
@@ -1614,6 +1635,10 @@ impl Orchard {
     }
 
     fn spawn(&mut self, kind: MonsterKind) {
+        self.stats.first_enemy_tick.get_or_insert(self.elapsed);
+        if kind != MonsterKind::GreenSlime {
+            self.stats.first_threat_tick.get_or_insert(self.elapsed);
+        }
         let x = SPAWN_X;
         let id = self.id();
         let pos = Point::new(
@@ -1864,7 +1889,27 @@ impl Orchard {
         }
     }
 
+    fn timed_waves(&self) -> bool {
+        matches!(self.level.id, LevelId::T2 | LevelId::T3 | LevelId::T4)
+    }
+
+    pub fn huge_wave_banner_ticks(&self) -> u32 {
+        if self.phase == Phase::Battle && self.timed_waves() && self.wave == 3 {
+            levels::WARNING_TICKS.saturating_sub(self.tick.saturating_sub(1))
+        } else {
+            0
+        }
+    }
+
     fn battle_tick(&mut self) {
+        if self.timed_waves()
+            && matches!(
+                (self.wave, self.elapsed),
+                (1, levels::PROBE_START) | (2, levels::FINALE_START)
+            )
+        {
+            self.advance_wave();
+        }
         let sandbox = self.phase == Phase::Sandbox;
         let level = self.level;
         let groups = if sandbox {
@@ -1996,6 +2041,7 @@ impl Orchard {
             }
         }
         if self.phase == Phase::Battle
+            && (!self.timed_waves() || self.wave == 3)
             && self.level.id != LevelId::T3
             && self.monsters.is_empty()
             && self.bodies.iter().all(|b| b.passengers.is_empty())
@@ -2054,7 +2100,11 @@ mod tests {
             Stage::Mature => kind.mature_ticks(),
             Stage::Giant => kind.growth_ticks(),
         };
-        orchard.slots[slot] = Some(SlotItem::Fruit(Fruit { kind, age }));
+        orchard.slots[slot] = Some(SlotItem::Fruit(Fruit {
+            first_crop: false,
+            kind,
+            age,
+        }));
     }
 
     fn stage_at(orchard: &Orchard, slot: usize) -> Stage {
@@ -2071,7 +2121,11 @@ mod tests {
             (FruitKind::BounceMelon, 384, 744),
             (FruitKind::BowlingPumpkin, 576, 1104),
         ] {
-            let fruit = |age| Fruit { kind, age };
+            let fruit = |age| Fruit {
+                first_crop: false,
+                kind,
+                age,
+            };
             assert_eq!((kind.mature_ticks(), kind.growth_ticks()), (mature, giant));
             assert_eq!(fruit(mature - 1).stage(), Stage::Small);
             assert_eq!(fruit(mature).stage(), Stage::Mature);
@@ -2170,6 +2224,7 @@ mod tests {
         ] {
             orchard.vines[1] = VineSway::default();
             orchard.slots[1] = Some(SlotItem::Fruit(Fruit {
+                first_crop: false,
                 kind: FruitKind::RedApple,
                 age: threshold - 1,
             }));
@@ -2542,10 +2597,13 @@ mod tests {
     }
 
     #[test]
-    fn t2_starts_next_wave_without_a_pause() {
+    fn t2_enters_the_middle_wave_with_live_monsters() {
         let mut g = Orchard::new(LevelId::T2, 0);
         g.start_battle();
-        g.end_wave();
+        g.elapsed = levels::PROBE_START;
+        g.place_monster(MonsterKind::GreenSlime, 380.);
+        g.step();
+        assert!(!g.monsters.is_empty());
         assert_eq!((g.phase, g.wave), (Phase::Battle, 2));
         assert_eq!(g.slots.iter().flatten().count(), 1);
     }

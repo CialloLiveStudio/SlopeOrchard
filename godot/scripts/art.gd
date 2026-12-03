@@ -339,6 +339,18 @@ const HOUND_PALETTE := {
 	"H": "#69788c", "P": "#977987", "Y": "#ffd679",
 }
 
+static func draw_huge_wave_banner(canvas: CanvasItem, bounds: Rect2) -> void:
+	var at := bounds.position
+	var amber := Color("#ffc46e")
+	canvas.draw_rect(Rect2(at + Vector2(2, 3), bounds.size), Color("#261a2b99"))
+	canvas.draw_rect(bounds, Color("#382435"))
+	canvas.draw_rect(bounds.grow(-2), amber)
+	canvas.draw_rect(bounds.grow(-4), Color("#822f40"))
+	canvas.draw_rect(Rect2(at + Vector2(4, 4), Vector2(bounds.size.x - 8, 2)), Color("#b34748"))
+	for x in [at.x + 13, bounds.end.x - 16]:
+		canvas.draw_rect(Rect2(x, at.y + 10, 3, 8), amber)
+		canvas.draw_rect(Rect2(x, at.y + 21, 3, 3), amber)
+
 static func sprite(rows: Array, colors: Dictionary, white: bool = false) -> ImageTexture:
 	var bitmap := Image.create_empty(rows[0].length(), rows.size(), false, Image.FORMAT_RGBA8)
 	_pixels(bitmap, rows, colors, Vector2i.ZERO, white)

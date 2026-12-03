@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use slope_orchard_core::FruitKind;
 use std::collections::{BTreeMap, BTreeSet};
 
-const STAGES: [&str; 5] = ["t1", "t2", "t3", "t4", "t5"];
+const SAVED_STAGES: [&str; 5] = ["t1", "t2", "t3", "t4", "t5"];
 const NOTES: [&str; 16] = [
     "直落砸击",
     "反弹撞击果架",
@@ -97,9 +97,13 @@ impl Save {
             && save.fruits.iter().all(|&i| i < 14)
             && save.companions.iter().all(|i| [14, 15].contains(i))
             && save.clears.iter().all(|(k, hp)| {
-                STAGES.contains(&k.as_str())
+                SAVED_STAGES.contains(&k.as_str())
                     && (1..=5).contains(hp)
-                    && (save.available(k) || (k == "t4" && save.clears.contains_key("t2")))
+                    && (save.available(k)
+                        || (k == "t4" && save.clears.contains_key("t2"))
+                        || (k == "t5"
+                            && save.clears.contains_key("t3")
+                            && save.clears.contains_key("t4")))
             }))
         .then_some(save)
     }
@@ -116,7 +120,6 @@ impl Save {
             "t2" => self.clears.contains_key("t1"),
             "t3" => self.clears.contains_key("t2"),
             "t4" => self.clears.contains_key("t3"),
-            "t5" => self.clears.contains_key("t3") && self.clears.contains_key("t4"),
             _ => false,
         }
     }
@@ -260,7 +263,13 @@ mod tests {
                 && save.available("t3")
                 && !save.available("t5")
         );
-        assert!(save.clear("t3", 4) && save.available("t5"));
+        assert!(save.clear("t3", 4) && !save.available("t5"));
+        assert_eq!(
+            Save::decode(&serde_json::to_string(&save).unwrap()).as_ref(),
+            Some(&save)
+        );
+        // Version 2 could record both the cauldron and the conveyor finale.
+        save.clears.insert("t5".into(), 3);
         assert_eq!(
             Save::decode(&serde_json::to_string(&save).unwrap()),
             Some(save)

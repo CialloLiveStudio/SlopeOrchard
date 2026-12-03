@@ -3,14 +3,16 @@ extends SceneTree
 const GAME = preload("res://scenes/main.tscn")
 const STEP := 1.0 / 30.0
 var game: Node
-var destination := ProjectSettings.globalize_path("res://../target/showcase_v07").simplify_path()
+var destination := ProjectSettings.globalize_path("res://../target/showcase_v071").simplify_path()
 var captured := 0
 
 func _initialize() -> void:
+	create_timer(30.0).timeout.connect(func(): quit(1))
 	call_deferred("_run")
 
 func _run() -> void:
 	if DisplayServer.get_name() == "headless" or DirAccess.make_dir_recursive_absolute(destination) != OK:
+		push_error("Showcase needs a rendered viewport and a writable output directory")
 		quit(1)
 		return
 	game = GAME.instantiate()
@@ -18,84 +20,60 @@ func _run() -> void:
 	root.gui_disable_input = true
 	root.add_child(game)
 	game.set_process(false)
-	game.audio.muted = true
-	game.mouse = Vector2(-1000,-1000)
-	var profile := "user://showcase_%d_%d.json" % [OS.get_process_id(),Time.get_ticks_usec()]
-	game.save = game.OrchardSave.new(true,profile)
-	for stage in ["t1","t2","t3"]:
-		game.save.commit(game.save.journal.record_clear(stage,4))
-	_start("t4")
-	for frame in 63:
-		_tick()
-	if game.model.slots.count(null) == 5 and game.model.seed_cards[2].cooldown_rem > 0:
-		await _capture("01_live_garden_start")
+	game._toggle_mute()
+	game.mouse = Vector2(-1000, -1000)
+	for stage in ["t1", "t2", "t3"]:
+		game.save.commit(game.save.journal.record_clear(stage, 4))
 
-	game.bridge.equip_chime(3)
-	for frame in 650:
-		_tick()
-		var at: Vector2 = game._fruit_center(3)
-		game.bridge.click_cut(at.x,at.y)
-		if game.model.cores >= 1:
-			game.mouse = game._garden_card_rect(1).get_center()
-			game._begin_drag(MOUSE_BUTTON_LEFT,false)
-			game.mouse = game._fruit_center(0)
-			if game.model.card_drag_active and game._merge_preview(0) != null:
-				await _capture("02_drag_slowmo_graft")
-			game._finish_drag()
-			break
+	game.shell.buttons.stages.pressed.emit()
+	var route: Array = game.shell.buttons.keys().filter(func(id): return id.begins_with("t") and id != "test")
+	if route == ["t1", "t2", "t3", "t4"] and not game.shell.buttons.t4.disabled:
+		await _capture("01_stage_select_4nodes")
+	else:
+		push_error("Expected four campaign stops with T4 available")
 
-	_start("t4")
-	game.bridge.plant_seed_card(3,5)
-	for frame in 1000:
-		_tick()
-		if game.model.slot_geometry.any(func(g): return g.is_being_gnawed and g.vine_hp < 73):
-			await _capture("03_bee_vine_danger")
+	game.shell.buttons.t4.pressed.emit()
+	game.lulucy_button.pressed.emit()
+	game.next_button.pressed.emit()
+	for frame in 2100:
+		_defend()
+		game.bridge.advance(STEP)
+		game.elapsed += STEP
+		game.effects = game.effects.filter(func(effect): return effect.until > game.elapsed)
+		game._refresh_model()
+		game._drain_events()
+		if game.model.level_id == "t4" and game.model.wave == game.model.wave_count and game.huge_wave_label.visible:
+			await _capture("02_huge_wave_banner")
 			break
-
-	_start("t4")
-	for frame in 500:
-		_tick()
-		if game.model.slots[0] != null and game.model.slots[0].stage == 2:
-			var at: Vector2 = game._fruit_center(0)
-			game.bridge.slash_cut(at+Vector2(5,5),at,-30)
-		if game.model.stage_gold == 30:
-			await _capture("04_harvest_basket_gold")
-			break
-	for frame in 2400:
-		_tick()
 		if game.model.stage == "Result":
-			var restored = game.OrchardSave.new(true,profile)
-			if restored.data.gold == game.model.result_gold_earned and restored.data.gold > 0:
-				await _capture("05_result_gold_saved")
 			break
-	DirAccess.remove_absolute(profile)
+	if captured < 2:
+		push_error("Showcase did not capture both required frames")
+
 	game.queue_free()
 	await process_frame
-	print("Showcase: %d / 5 rendered PNGs" % captured)
-	quit(0 if captured==5 else 1)
+	print("Showcase: %d / 2 rendered PNGs" % captured)
+	quit(0 if captured == 2 else 1)
 
-func _start(stage: String) -> void:
-	game.world.scale = Vector2.ONE
-	game.elapsed = 0.0
-	game.start_stage(stage)
-	game.next_button.pressed.emit()
-	game.hud.show()
-
-func _tick() -> void:
-	game.bridge.advance(STEP)
-	game.elapsed += STEP
-	game.effects = game.effects.filter(func(e):return e.until>game.elapsed)
-	game._refresh_model()
-	game._drain_events()
+func _defend() -> void:
+	var state: Dictionary = game.model
+	for spec in [[2, 3], [4, 2], [1, 1], [5, 0], [3, 1]]:
+		if state.slots[spec[0]] == null:
+			game.bridge.plant_seed_card(spec[1], spec[0])
+	for slot in state.slots.size():
+		var fruit = state.slots[slot]
+		var cut_x: float = state.slot_x[slot] + 10.0
+		if fruit != null and fruit.type == "fruit" and fruit.stage > 0 and state.monsters.any(func(m): return absf(m.pos[0] - cut_x) < 24.0):
+			game.bridge.cut_fruit(slot)
 
 func _capture(stem: String) -> void:
 	game.world.queue_redraw()
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var frame := root.get_texture().get_image()
-	var path := destination.path_join(stem+".png")
-	if frame==null or frame.get_size()!=Vector2i(480,270) or frame.save_png(path)!=OK:
-		push_error("Capture failed: "+stem)
+	var path := destination.path_join(stem + ".png")
+	if frame == null or frame.get_size() != Vector2i(480, 270) or frame.save_png(path) != OK:
+		push_error("Capture failed: " + stem)
 		return
-	captured+=1
-	print(stem," ",frame.get_size()," ",FileAccess.get_size(path)," bytes")
+	captured += 1
+	print(stem, " ", frame.get_size(), " ", FileAccess.get_size(path), " bytes")

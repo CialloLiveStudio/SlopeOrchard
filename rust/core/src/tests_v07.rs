@@ -15,7 +15,110 @@ fn close(x: f32, y: f32) {
     assert!((x - y).abs() < 0.002, "{x} vs {y}");
 }
 fn fruit(g: &mut Orchard, slot: usize, kind: FruitKind, age: u32) {
-    g.slots[slot] = Some(SlotItem::Fruit(Fruit { kind, age }));
+    g.slots[slot] = Some(SlotItem::Fruit(Fruit {
+        first_crop: false,
+        kind,
+        age,
+    }));
+}
+
+#[test]
+fn warmup_and_finale_follow_battle_time_even_on_an_empty_field() {
+    for id in [LevelId::T2, LevelId::T3, LevelId::T4] {
+        let mut g = start(id);
+        let mut opening = vec![];
+        let mut last_middle = 0;
+        let mut first_frog = None;
+        let mut first_bee = None;
+        let mut banner_frames = 0;
+        for tick in 0..68 * 120 {
+            g.step();
+            for m in g.monsters.drain(..) {
+                if tick < 22 * 120 {
+                    assert_eq!(m.kind, MonsterKind::GreenSlime);
+                    opening.push(tick);
+                } else if tick < 65 * 120 {
+                    last_middle = tick;
+                    match m.kind {
+                        MonsterKind::JumpFrog => {
+                            first_frog.get_or_insert(tick);
+                        }
+                        MonsterKind::FruitBee => {
+                            first_bee.get_or_insert(tick);
+                        }
+                        _ => {}
+                    }
+                } else {
+                    assert!(tick >= 65 * 120 + 264);
+                }
+            }
+            if (65 * 120..65 * 120 + 264).contains(&tick) {
+                assert_eq!(g.huge_wave_banner_ticks(), 65 * 120 + 264 - tick);
+                banner_frames += 1;
+            } else {
+                assert_eq!(g.huge_wave_banner_ticks(), 0);
+            }
+        }
+        assert_eq!(opening.len(), 3);
+        assert!(opening[0] >= 600 && opening[2] <= 20 * 120);
+        assert!(opening
+            .windows(2)
+            .all(|p| (720..=840).contains(&(p[1] - p[0]))));
+        assert!((780..=960).contains(&(65 * 120 - last_middle)));
+        assert_eq!(banner_frames, 264);
+        assert!(g.spawned[0] > 0);
+        if id == LevelId::T4 {
+            assert!((3600..3660).contains(&first_frog.unwrap()));
+            assert!((5520..5580).contains(&first_bee.unwrap()));
+        }
+    }
+}
+
+#[test]
+fn live_planting_starts_at_38_percent_for_the_first_crop_only() {
+    for kind in FruitKind::SEEDS {
+        let mut g = start(LevelId::T4);
+        assert!(matches!(g.slots[0], Some(SlotItem::Fruit(f)) if f.growth() == 0.));
+        ticks(&mut g, 360);
+        assert!(g.plant_seed_card(kind, 1));
+        let Some(SlotItem::Fruit(f)) = g.slots[1] else {
+            panic!()
+        };
+        close(f.growth(), 0.38);
+        assert!((180..=300).contains(&f.mature_ticks()));
+        ticks(&mut g, f.mature_ticks() - 1);
+        assert!(matches!(g.slots[1], Some(SlotItem::Fruit(f)) if f.stage() == Stage::Small));
+        g.step();
+        assert!(matches!(g.slots[1], Some(SlotItem::Fruit(f)) if f.stage() == Stage::Mature));
+        assert!(g.cut_fruit(1));
+        assert!(
+            matches!(g.slots[1], Some(SlotItem::Fruit(f)) if f.growth() == 0. && f.mature_ticks() == kind.mature_ticks())
+        );
+        let mut sandbox = Orchard::new(LevelId::Sandbox, 0);
+        assert!(sandbox.equip_plant(0, kind));
+        assert!(matches!(sandbox.slots[0], Some(SlotItem::Fruit(f)) if f.growth() == 0.38));
+    }
+}
+
+#[test]
+fn basket_accepts_a_grazing_uphill_slash() {
+    let mut g = start(LevelId::T2);
+    // Offset perpendicular to this up-left trajectory.
+    for (offset, caught) in [(17., true), (17.5, false)] {
+        let d = offset / 2.0_f32.sqrt();
+        let mid = Point::new(BASKET.x + d, BASKET.y - d);
+        let old = Point::new(mid.x + 5., mid.y + 5.);
+        let mut body = Body::new(
+            1,
+            RedApple,
+            Stage::Mature,
+            Point::new(mid.x - 5., mid.y - 5.),
+            Point::new(-100., -100.),
+        );
+        body.harvested = true;
+        assert_eq!(g.catch_basket(&mut body, old), caught);
+    }
+    assert_eq!(g.stage_gold, 10);
 }
 
 #[test]
@@ -32,7 +135,7 @@ fn openings_cards_and_progress_gates() {
         let mut g = start(id);
         assert!(matches!(g.slots[0],Some(SlotItem::Fruit(f)) if f.kind==RedApple));
         assert!(g.slots[1..].iter().all(Option::is_none));
-        assert_eq!(g.seed_cards().map(|s| s.cooldown_rem), [0., 3., 6., 0.]);
+        assert_eq!(g.seed_cards().map(|s| s.cooldown_rem), [0., 1.5, 3., 0.]);
         assert_eq!(g.seed_cards().map(|s| s.cooldown_max), [5., 8., 12., 7.]);
         assert_eq!(g.plant_seed_card(SlimeBerry, 1), id != LevelId::T2);
         assert_eq!(g.hybrid_craft_enabled(), id == LevelId::T4);
@@ -182,19 +285,21 @@ fn bees_destroy_hybrid_vines_and_interrupted_gnawing_recovers() {
     g.monsters[0].pos = Point::new(SLOTS[5] + 7., TRELLIS_Y);
     ticks(&mut g, 120);
     let hp = g.slot_snapshot(5).vine_hp;
-    close(hp, 100. - 100. / 5.5);
+    close(hp, 100. - 100. / 7.5);
     assert!(g.slot_snapshot(5).is_being_gnawed);
     assert!(g.trigger_home_run(g.monsters[0].pos));
     ticks(&mut g, 240);
     close(g.slot_snapshot(5).vine_hp, hp);
     assert!(!g.slot_snapshot(5).is_being_gnawed);
     ticks(&mut g, 120);
-    close(g.slot_snapshot(5).vine_hp, hp + 15.);
+    close(g.slot_snapshot(5).vine_hp, (hp + 15.).min(100.));
     ticks(&mut g, 120);
     close(g.slot_snapshot(5).vine_hp, 100.);
     g.spawn(MonsterKind::FruitBee);
     g.monsters.last_mut().unwrap().pos = Point::new(SLOTS[5] + 7., TRELLIS_Y);
-    ticks(&mut g, 660);
+    ticks(&mut g, 899);
+    assert!(g.slots[5].is_some());
+    g.step();
     assert!(g.slots[5].is_none());
     assert!(g
         .events

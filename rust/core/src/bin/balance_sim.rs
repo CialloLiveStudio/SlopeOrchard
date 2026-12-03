@@ -7,7 +7,7 @@ fn main() {
         "{SEED_COUNT} seeds per configuration (0..{})",
         SEED_COUNT - 1
     );
-    println!("Level | Strategy | Win % | Mean HP | Mean stage G | Grafts | Replants");
+    println!("Level | Strategy | Win % | Mean HP | Mean stage G | Grafts | Replants | FirstEnemy(s) | FirstThreat(s) | Plants@20s");
     let mut safe_hp = 0.;
     let mut greedy_hp = 0.;
     let mut warns = 0;
@@ -29,8 +29,20 @@ fn main() {
         let gold = runs.iter().map(|r| r.gold as f32).sum::<f32>() / n;
         let grafts = runs.iter().map(|r| r.grafts).sum::<u32>();
         let replants = runs.iter().map(|r| r.replants).sum::<u32>();
+        let earliest = |field: fn(&slope_orchard_core::balance::Outcome) -> Option<u32>| {
+            runs.iter()
+                .filter_map(field)
+                .min()
+                .map(slope_orchard_core::balance::seconds)
+        };
+        let enemy = earliest(|r| r.first_enemy_tick);
+        let threat = earliest(|r| r.first_threat_tick);
+        let samples: Vec<_> = runs.iter().filter_map(|r| r.plants_at_20).collect();
+        let plants = (!samples.is_empty())
+            .then(|| samples.iter().sum::<usize>() as f32 / samples.len() as f32);
+        let show = |value: Option<f32>| value.map_or_else(|| "-".into(), |v| format!("{v:.2}"));
         println!(
-            "{:?} | {} | {:.2} | {:.2} | {:.2} | {} | {}",
+            "{:?} | {} | {:.2} | {:.2} | {:.2} | {} | {} | {} | {} | {}",
             cfg.level,
             if cfg.level == LevelId::T4 && cfg.strategy == Strategy::Skilled {
                 "Skilled + Hellhound"
@@ -41,8 +53,24 @@ fn main() {
             hp,
             gold,
             grafts,
-            replants
+            replants,
+            show(enemy),
+            show(threat),
+            show(plants)
         );
+        if matches!(cfg.level, LevelId::T2 | LevelId::T3 | LevelId::T4)
+            && (runs.iter().any(|r| {
+                r.first_enemy_tick.is_none()
+                    || r.first_threat_tick.is_none()
+                    || r.plants_at_20.is_none()
+            }) || enemy.is_none_or(|t| t < 5.)
+                || threat.is_none_or(|t| t < 22.)
+                || (!matches!(cfg.strategy, Strategy::Idle | Strategy::StarterOnly)
+                    && plants.is_none_or(|p| p < 2.5)))
+        {
+            println!("[WARN] opening tempo missed");
+            warns += 1;
+        }
         if !meets_target(cfg.level, cfg.strategy, win, hp, gold)
             || runs
                 .iter()

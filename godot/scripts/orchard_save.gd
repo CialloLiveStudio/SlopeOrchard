@@ -56,8 +56,8 @@ func collected(id: int) -> bool:
 	return float(id) in data.fruits or float(id) in data.companions
 
 func continue_stage() -> String:
-	for id in ["t1", "t2", "t3", "t4", "t5"]:
+	for id in ["t1", "t2", "t3", "t4"]:
 		if not data.clears.has(id):
 			return id
-	return "t5"
+	return "t4"
 

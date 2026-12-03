@@ -112,6 +112,13 @@ const fn group(
     }
 }
 
+pub(super) const PROBE_START: u32 = 22 * 120;
+pub(super) const FINALE_START: u32 = 65 * 120;
+pub(super) const WARNING_TICKS: u32 = 264;
+const WARMUP: WaveDef = WaveDef {
+    spawns: &[group(5 * 120, 780, 24, 3, &[GreenSlime])],
+};
+
 const COMPANION: CompanionDef = CompanionDef {
     patrol_end: 230.,
     patrol_speed: 24.,
@@ -134,7 +141,7 @@ static T1: LevelDef = LevelDef {
     companion: None,
     waves: &[
         WaveDef {
-            spawns: &[group(120, 386, 35, 5, &[GreenSlime])],
+            spawns: &[group(420, 386, 35, 5, &[GreenSlime])],
         },
         WaveDef {
             spawns: &[group(100, 305, 48, 7, &[GreenSlime])],
@@ -147,7 +154,7 @@ static T1: LevelDef = LevelDef {
         },
     ],
     tame_fight: Some(TameFightDef {
-        climb_speed: 16.,
+        climb_speed: 16. * 0.85,
         stride_ticks: 288,
         pant_ticks: 72,
         retreat_x: 310.,
@@ -169,28 +176,17 @@ static T2: LevelDef = LevelDef {
     companion_enabled: true,
     companion: Some(COMPANION),
     waves: &[
+        WARMUP,
         WaveDef {
-            spawns: &[
-                group(0, 78, 100, 6, &[GreenSlime]),
-                group(100, 229, 60, 9, &[GreenSlime, IronBoar, Shield, GreenSlime]),
-            ],
+            spawns: &[group(0, 268, 24, 17, &[Shield, GreenSlime, IronBoar])],
         },
         WaveDef {
             spawns: &[group(
-                90,
-                240,
-                72,
-                13,
-                &[Shield, GreenSlime, IronBoar, Shield, GreenSlime],
-            )],
-        },
-        WaveDef {
-            spawns: &[group(
-                70,
-                210,
-                105,
-                19,
-                &[IronBoar, Shield, IronBoar, GreenSlime, IronBoar],
+                WARNING_TICKS,
+                155,
+                85,
+                22,
+                &[IronBoar, Shield, GreenSlime, IronBoar],
             )],
         },
     ],
@@ -207,9 +203,21 @@ static T3: LevelDef = LevelDef {
     display_name: "炼金大锅",
     initial_plants: &[(0, RedApple)],
     initial_chime_slot: None,
-    waves: &[WaveDef {
-        spawns: &[group(0, 260, 75, u32::MAX, &[GreenSlime, IronBoar, Shield])],
-    }],
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[group(0, 286, 25, 16, &[IronBoar, GreenSlime, Shield])],
+        },
+        WaveDef {
+            spawns: &[group(
+                WARNING_TICKS,
+                235,
+                70,
+                26,
+                &[Shield, IronBoar, GreenSlime],
+            )],
+        },
+    ],
     ..T4
 };
 
@@ -219,19 +227,6 @@ static T5: LevelDef = LevelDef {
     display_name: "传送带狂欢",
     initial_plants: &[],
     initial_chime_slot: Some(3),
-    ..T4
-};
-
-use MonsterKind::{FruitBee, JumpFrog};
-static T4: LevelDef = LevelDef {
-    id: LevelId::T4,
-    mode: StageMode::StandardPrep,
-    display_name: "蛙噪蜂扰",
-    initial_plants: &[(0, RedApple)],
-    available_plants: &[RedApple, BounceMelon, BowlingPumpkin, SlimeBerry],
-    initial_chime_slot: None,
-    companion_enabled: true,
-    companion: Some(COMPANION),
     waves: &[
         WaveDef {
             spawns: &[group(
@@ -261,6 +256,41 @@ static T4: LevelDef = LevelDef {
                     &[IronBoar, JumpFrog, GreenSlime, Shield, FruitBee],
                 ),
                 group(480, 92, 180, 8, &[FruitBee, FruitBee, JumpFrog]),
+            ],
+        },
+    ],
+    ..T4
+};
+
+use MonsterKind::{FruitBee, JumpFrog};
+static T4: LevelDef = LevelDef {
+    id: LevelId::T4,
+    mode: StageMode::StandardPrep,
+    display_name: "蛙噪蜂扰",
+    initial_plants: &[(0, RedApple)],
+    available_plants: &[RedApple, BounceMelon, BowlingPumpkin, SlimeBerry],
+    initial_chime_slot: None,
+    companion_enabled: true,
+    companion: Some(COMPANION),
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[
+                group(0, 215, 20, 21, &[Shield, GreenSlime, IronBoar]),
+                group(960, 198, 48, 17, &[JumpFrog]),
+                group(2880, 172, 48, 9, &[FruitBee]),
+            ],
+        },
+        WaveDef {
+            spawns: &[
+                group(
+                    WARNING_TICKS,
+                    72,
+                    59,
+                    34,
+                    &[IronBoar, JumpFrog, GreenSlime, Shield, FruitBee],
+                ),
+                group(744, 92, 90, 12, &[FruitBee, FruitBee, JumpFrog]),
             ],
         },
     ],

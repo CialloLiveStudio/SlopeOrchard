@@ -61,17 +61,17 @@ fn cauldron_uses_downward_mouth_crossing_and_clamps_capture() {
     let old = Point::new(CAULDRON.x, CAULDRON.y - 2.);
     for (kind, stage, gain) in [
         (RedApple, Stage::Small, 0),
-        (RedApple, Stage::Mature, 18),
-        (SlimeBerry, Stage::Mature, 25),
-        (RedApple, Stage::Giant, 35),
-        (SlimeBerry, Stage::Giant, 45),
+        (RedApple, Stage::Mature, 3),
+        (SlimeBerry, Stage::Mature, 4),
+        (RedApple, Stage::Giant, 6),
+        (SlimeBerry, Stage::Giant, 7),
     ] {
         for bat in [false, true] {
             let mut g = Orchard::new(LevelId::T3, 0);
             g.start_battle();
             let mut b = feed_body(kind, stage, bat);
             assert!(g.catch_in_cauldron(&mut b, old));
-            assert_eq!(g.cauldron_fill, gain + if bat && gain > 0 { 10 } else { 0 });
+            assert_eq!(g.cauldron_fill, gain + if bat && gain > 0 { 2 } else { 0 });
             assert!(
                 matches!(g.events.back(),Some(VfxEvent::CauldronFeed(_,s,_,bonus)) if *s==stage && *bonus==(bat && gain>0))
             );
@@ -85,7 +85,7 @@ fn cauldron_uses_downward_mouth_crossing_and_clamps_capture() {
     b.harvested = true;
     b.pos.x += 90.;
     assert!(!g.catch_in_cauldron(&mut b, old));
-    for _ in 0..3 {
+    for _ in 0..15 {
         let mut b = feed_body(SlimeBerry, Stage::Giant, false);
         assert!(g.catch_in_cauldron(&mut b, old));
     }
@@ -99,6 +99,7 @@ fn bat_can_deliver_a_ripe_apple_from_the_uphill_hook() {
     let mut g = Orchard::new(LevelId::T3, 0);
     g.start_battle();
     g.slots[0] = Some(SlotItem::Fruit(Fruit {
+        first_crop: false,
         kind: RedApple,
         age: RedApple.mature_ticks(),
     }));
@@ -111,11 +112,11 @@ fn bat_can_deliver_a_ripe_apple_from_the_uphill_hook() {
     for _ in 0..45 {
         g.step();
     }
-    assert_eq!(g.cauldron_fill, 28);
+    assert_eq!(g.cauldron_fill, 5);
     assert!(g
         .events
         .iter()
-        .any(|e| matches!(e, VfxEvent::CauldronFeed(_, Stage::Mature, 28, true))));
+        .any(|e| matches!(e, VfxEvent::CauldronFeed(_, Stage::Mature, 5, true))));
 }
 
 #[test]
@@ -257,7 +258,7 @@ fn bee_gnaws_ruins_then_dives_and_ignores_ground_slime() {
     assert_eq!(g.protagonist.hp, 4);
     g.slots.fill(None);
     g.spawn(FruitBee);
-    for _ in 0..1300 {
+    for _ in 0..1550 {
         g.step();
     }
     assert_eq!(g.protagonist.hp, 3);

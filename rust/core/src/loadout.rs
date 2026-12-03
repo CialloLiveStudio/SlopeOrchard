@@ -107,7 +107,11 @@ impl Orchard {
         if let Some(chime @ SlotItem::Chime { .. }) = self.slots[slot] {
             self.reserve.push(chime);
         }
-        self.slots[slot] = Some(kind.into());
+        self.slots[slot] = Some(if self.phase == Phase::Sandbox {
+            SlotItem::Fruit(crate::Fruit::planted(kind))
+        } else {
+            kind.into()
+        });
         self.vine_hp[slot] = 100.;
         self.heal_delay[slot] = 0;
         true

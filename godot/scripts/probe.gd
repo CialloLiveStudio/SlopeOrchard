@@ -47,10 +47,10 @@ func _run() -> void:
 	_check(game.background.get_size() == Vector2(480, 270), "Pixel pipeline dimensions")
 	_check(game.shell.page == "Title" and not game.hud.visible and game.mute_button.is_visible_in_tree(), "Initial Title")
 	game.shell.buttons.stages.pressed.emit()
-	_check(game.shell.page == "StageSelect" and game.shell.buttons.t2.disabled and game.shell.buttons.t5.disabled, "Roadmap gates")
+	_check(game.shell.page == "StageSelect" and game.shell.buttons.t2.disabled and game.shell.buttons.t4.disabled and not game.shell.buttons.has("t5"), "Four-stage roadmap gates")
 	game.shell.buttons.test.pressed.emit()
-	_check(not game.shell.buttons.t5.disabled, "Practice stage selection")
-	game.shell.buttons.t5.pressed.emit()
+	_check(not game.shell.buttons.t4.disabled, "Practice stage selection")
+	game.shell.buttons.t4.pressed.emit()
 	_check(game.practice_run and not game.save.collected(15) and not game.save.data.started, "Practice altered campaign")
 	game.home_button.pressed.emit()
 	game.shell.buttons.stages.pressed.emit()
@@ -73,7 +73,7 @@ func _run() -> void:
 	game.queue_free()
 	await create_timer(0.15).timeout
 	if failures == 0:
-		print("Slope Orchard v0.7.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, single master, audio, live cards, shears, chime, slow motion, grafting and gold settlement.")
+		print("Slope Orchard v0.7.1 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, single master, audio, live cards, shears, chime, slow motion, grafting and gold settlement.")
 	quit(0 if failures == 0 else 1)
 
 func _check_disk_save() -> void:
@@ -216,6 +216,7 @@ func _check_campaign(game: Node) -> void:
 	game.next_button.pressed.emit()
 	var bridge: RefCounted = game.bridge
 
+	var saw_warning := false
 	for level in ["t1", "t2"]:
 		if level == "t2":
 			_check(game.model.stage == "Prep" and game.companion_button.visible, "T2 companion selection")
@@ -223,6 +224,16 @@ func _check_campaign(game: Node) -> void:
 		var state: Dictionary
 		for frame in 3400:
 			state = _state(bridge)
+			if state.huge_wave_banner_ticks > 0 and not saw_warning:
+				game.audio.muted = false
+				var voice: int = game.audio.voice
+				game._refresh_model()
+				saw_warning = game.huge_wave_label.visible and game.huge_wave_label.text == "一大波怪物正在靠近！"
+				_check(game.audio.players[voice].stream == game.audio.sounds.huge_wave, "Final-wave warning sound")
+				var next_voice: int = game.audio.voice
+				game._refresh_model()
+				_check(game.audio.voice == next_voice, "Final-wave warning sound repeated")
+				game.audio.muted = true
 			if state.stage == "Result":
 				break
 			if level == "t1":
@@ -241,17 +252,26 @@ func _check_campaign(game: Node) -> void:
 			bridge.advance(0.10)
 			bridge.take_events()
 		game._refresh_model()
+		_check(not game.huge_wave_label.visible, "Final-wave warning persisted into the result")
 		_check(game.model.phase == game.VICTORY, "Campaign victory in " + level)
 		_check(game.save.data.clears.get(level,0) == game.model.protagonist.hp, "Best hearts in " + level)
 		game.next_button.pressed.emit()
+	_check(saw_warning, "Final-wave warning reached the HUD")
 	_check(game.model.level_id == "t3" and not game.model.grafting, "T2 to T3 cauldron")
 	game.next_button.pressed.emit()
 	bridge.plant_seed_card(3,2)
-	for frame in 250:
+	for frame in 650:
 		bridge.advance(0.2)
 		var state := _state(bridge)
 		if state.phase == game.VICTORY:
 			break
+		for spec in [[4,2],[1,1],[5,0],[3,1]]:
+			if state.slots[spec[0]] == null:
+				bridge.plant_seed_card(spec[1],spec[0])
+		for i in [0,1,3,4,5]:
+			var fruit = state.slots[i]
+			if fruit != null and fruit.stage > 0:
+				bridge.cut_fruit(i)
 		if state.slots[2].stage == 2:
 			bridge.cut_fruit(2)
 	game._refresh_model()

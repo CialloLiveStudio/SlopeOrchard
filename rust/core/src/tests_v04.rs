@@ -41,6 +41,7 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
         assert!(matches!(
             game.slots[0],
             Some(SlotItem::Fruit(Fruit {
+                first_crop: false,
                 kind: FruitKind::RedApple,
                 age: 0
             }))

@@ -1,7 +1,7 @@
 use super::*;
 
 pub const BASKET: Point = Point { x: 100., y: 116. };
-pub const BASKET_RADIUS: f32 = 15.;
+pub const BASKET_RADIUS: f32 = 15. * 1.15;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SeedCard {
@@ -94,7 +94,7 @@ impl Orchard {
         if !matches!(self.slots.get(slot), Some(None)) {
             return false;
         }
-        self.plant(card, slot, Fruit::new(kind));
+        self.plant(card, slot, Fruit::planted(kind));
         true
     }
     pub fn preview_seed_graft(&self, kind: FruitKind, slot: usize) -> Option<FruitKind> {
@@ -123,7 +123,15 @@ impl Orchard {
             self.inspiration -= 100.;
         }
         let age = (2. * old.growth().min(0.5) * recipe.mature_ticks() as f32).round() as u32;
-        self.plant(card, slot, Fruit { kind: recipe, age });
+        self.plant(
+            card,
+            slot,
+            Fruit {
+                first_crop: false,
+                kind: recipe,
+                age,
+            },
+        );
         self.events.push_back(VfxEvent::Synthesis(
             self.slot_snapshot(slot).fruit_center,
             recipe,
@@ -192,7 +200,7 @@ impl Orchard {
             }
             if count > 0 {
                 self.heal_delay[i] = 240;
-                self.vine_hp[i] -= count as f32 * 100. / 660.;
+                self.vine_hp[i] -= count as f32 * (100. / 7.5) * DT;
                 if self.vine_hp[i] <= 0.001 {
                     self.slots[i] = None;
                     for bee in self.monsters.iter_mut().filter(|m| m.gnawing == Some(i)) {

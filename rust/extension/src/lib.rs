@@ -223,7 +223,7 @@ impl OrchardBridge {
 
     #[func]
     fn next_level(&mut self) -> bool {
-        let advanced = self.orchard.next_level();
+        let advanced = self.orchard.level().id != LevelId::T4 && self.orchard.next_level();
         if advanced {
             self.debt = 0.0;
         }
@@ -353,7 +353,7 @@ impl OrchardBridge {
                 Phase::Victory | Phase::Defeat => "Result", Phase::Sandbox => "Sandbox",
             },
             "preview": preview, "can_configure": orchard.can_configure(),
-            "plant_limit": orchard.plant_limit(), "next_level": level.next_level().map(level_key),
+            "plant_limit": orchard.plant_limit(), "next_level": level.next_level().filter(|next| *next != LevelId::T5).map(level_key),
             "available_plants": orchard.available_plants().iter().map(|k| *k as u8).collect::<Vec<_>>(),
             "grafting": orchard.grafting_unlocked(), "lulucy": orchard.master() == Some(slope_orchard_core::Master::Lulucy),
              "master":orchard.master().map(|m| match m {slope_orchard_core::Master::Hellhound => "Hellhound", slope_orchard_core::Master::Lulucy => "Lulucy"}),
@@ -363,7 +363,7 @@ impl OrchardBridge {
             "cauldron": (level.id == LevelId::T3).then(||json!({"pos":point(slope_orchard_core::CAULDRON),"fill":orchard.cauldron_fill})),
             "cards":orchard.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind as u8,"age":c.age})).collect::<Vec<_>>(),
             "level_id": level_key(state.level), "level_name": level.display_name,
-            "wave": state.wave, "wave_count": level.waves.len(),
+            "huge_wave_banner_ticks": orchard.huge_wave_banner_ticks(), "wave": state.wave, "wave_count": level.waves.len(),
             "phase": state.phase as u8, "unlocked_slots": state.unlocked_slots,
             "hellhound": hellhound_snapshot(orchard), "companion_unlocked": state.companion_unlocked,
             "protagonist": {

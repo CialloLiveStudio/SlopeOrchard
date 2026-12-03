@@ -4,6 +4,7 @@ const Art = preload("res://scripts/art.gd")
 const RetroAudio = preload("res://scripts/retro_audio.gd")
 const Shell = preload("res://scripts/shell.gd")
 const OrchardSave = preload("res://scripts/orchard_save.gd")
+const HUGE_WAVE_BANNER := Rect2(117, 37, 246, 33)
 const FONT = preload("res://assets/SlopeOrchardSansSC.ttf")
 const CLOUDS := [
 	Vector3i(14, 70, 31), Vector3i(88, 35, 45), Vector3i(174, 79, 37),
@@ -64,6 +65,7 @@ var audio: Node
 var world: Node2D
 var hud: Control
 var wave_label: Label
+var huge_wave_label: Label
 var hint: Label
 var next_button: Button
 var mute_button: Button
@@ -183,6 +185,12 @@ func _build_hud() -> void:
 	lulucy_button = _button(Vector2(256, 226), Vector2(86, 20), "", _toggle_lulucy)
 	retry_button = _button(Vector2(297, 234), Vector2(80, 24), "战前整备", func(): _retry(false))
 	next_button = _button(Vector2(386, 226), Vector2(85, 22), "开始守卫", _continue_run, true)
+	huge_wave_label = _label(HUGE_WAVE_BANNER.position, 17, "一大波怪物正在靠近！")
+	huge_wave_label.size = HUGE_WAVE_BANNER.size
+	huge_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	huge_wave_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	huge_wave_label.add_theme_color_override("font_color", Color("#fff1cd"))
+	huge_wave_label.hide()
 
 func _label(at: Vector2, size: int, words: String) -> Label:
 	var label := Label.new()
@@ -286,6 +294,7 @@ func _restart(level_id := "") -> void:
 	_reset_presentation()
 
 func _reset_presentation() -> void:
+	huge_wave_label.hide()
 	staff_until = 0
 	hitstop = 0
 	shake = 0
@@ -335,6 +344,10 @@ func _refresh_model() -> void:
 	current_phase = phase
 	wave_label.text = "满配沙盒" if phase == SANDBOX else ("%s · %s %d/%d" % [
 		str(model.level_id).to_upper(), model.level_name, model.wave, model.wave_count])
+	var warning_active: bool = model.huge_wave_banner_ticks > 0
+	if warning_active and not huge_wave_label.visible:
+		audio.play("huge_wave")
+	huge_wave_label.visible = warning_active
 	companion_button.visible = model.can_select_master and model.companion_slots == 1
 	lulucy_button.visible = model.can_select_master and model.can_deploy_lulucy
 	companion_button.text = "小黑 · " + ("上阵" if model.hellhound.present else "休息")
@@ -361,7 +374,7 @@ func _refresh_model() -> void:
 			hint.text = "增援到达 · 拖一枚种子到发光空位，继续守卫"
 		VICTORY:
 			next_button.text = "下一关" if model.next_level != null else "关卡选择"
-			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 嫁接已开放", "t4": "传送带已开放", "t5": "果园守住了"}.get(model.level_id)
+			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 嫁接已开放", "t4": "果园守住了"}.get(model.level_id)
 		DEFEAT:
 			next_button.text = "直接重试"
 			hint.text = "果园失守"
@@ -650,6 +663,8 @@ func _paint_hud() -> void:
 		hud.draw_texture(hearts[0 if i < model.protagonist.hp else 1], Vector2(12 + 14 * i, 7))
 	if model.basket_enabled:
 		hud.draw_string(FONT,Vector2(239,18),"本局金币 %dG" % model.stage_gold,HORIZONTAL_ALIGNMENT_RIGHT,117,11,GOLD)
+	if huge_wave_label.visible:
+		Art.draw_huge_wave_banner(hud, HUGE_WAVE_BANNER)
 	if current_phase in [VICTORY, DEFEAT]:
 		var won := current_phase == VICTORY
 		var trim := GOLD if won else Color("#bd8382")

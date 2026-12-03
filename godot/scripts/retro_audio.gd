@@ -31,6 +31,7 @@ func _ready() -> void:
 		"card": _sample(0.055,470.0,630.0,0.02),
 		"synthesis": _sample(0.21, 830.0, 1660.0, 0.0, true),
 		"quake": _sample(0.24, 115.0, 37.0, 0.32),
+		"huge_wave": _phrase([43, 38], 0.27, false),
 		"pop": _sample(0.095, 660.0, 145.0, 0.04),
 		"sticky_roll": _sample(0.29, 147.0, 78.0, 0.14),
 		"sticky_catch": _sample(0.09, 370.0, 98.0, 0.03),

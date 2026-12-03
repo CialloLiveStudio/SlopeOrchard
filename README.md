@@ -1,10 +1,10 @@
 # Slope Orchard (斜坡果园)
 
-The title opens onto a live orchard. Start or continue the campaign, follow the five stops on the stage map, browse the illustrated Almanac, or enter full-loadout Sandbox. **主页** returns to the title. A new visit to a stage begins in Prep.
+The title opens onto a live orchard. Start or continue the campaign, follow the four stops on the stage map, browse the illustrated Almanac, or enter full-loadout Sandbox. **主页** returns to the title. A new visit to a stage begins in Prep.
 
-Each campaign clear opens the next stop, from T1 through T5. The map keeps your best surviving hearts. **测试全解锁** opens practice runs for the current session. Practice victories leave campaign records intact. Grafting during a campaign battle or in Sandbox permanently reveals the resulting fruit in the Almanac. The audio button remembers your preference.
+Each campaign clear opens the next stop, from T1 through T4. The map keeps your best surviving hearts. **测试全解锁** opens practice runs for the current session. Practice victories leave campaign records intact. Grafting during a campaign battle or in Sandbox permanently reveals the resulting fruit in the Almanac. The audio button remembers your preference.
 
-Desktop saves use `user://slope_orchard_save.json`. Web builds also store the same versioned record under `slope_orchard_save_v1` in browser localStorage. On startup the game uses the newest valid revision. Version 1 saves retain their collection, settings and records. An old T5 record becomes the best score at T4. Returning players earn the new T3 capture to unlock deployment and open the conveyor finale.
+Desktop saves use `user://slope_orchard_save.json`. Web builds also store the same versioned record under `slope_orchard_save_v1` in browser localStorage. On startup the game uses the newest valid revision. Version 1 saves retain their collection, settings and records. An old T5 record becomes the best score at T4. Returning players earn the new T3 capture to unlock deployment in T4.
 
 T1 opens with four apple vines. T2 through T4 open with one apple in slot 0. Review the incoming enemies, choose a master and press **开始守卫**. Drag a free seed from the bottom bar onto an empty hook to plant it. Each card has its own cooldown. Drag **园艺剪** onto a vine to remove it. Garden drags slow the simulation to 0.35×. Start a gesture on the trellis to click-cut or swipe-cut fruit.
 
@@ -12,11 +12,11 @@ From T2 through T5, direct ripe fruit left into the cottage basket for 10–45 g
 
 T1 introduces the wild Hellhound. Feed it apples to recruit it. From T2 onward, 小黑 herds monsters, kicks parked pumpkins and heads spent melons back toward the vines. Swipe a ripe apple into its mouth to start a downhill dash, or wake it from a nap. Once recruited, 露露西 converts puddles into fragile oil. A purple diamond marks a monster whose next fruit hit deals double damage.
 
-In T3, cut fruit through the cauldron mouth. Mature and giant fruit add 18% and 35%, or 25% and 45% for SlimeBerry. A Home Run adds ten percentage points. Green fruit makes smoke. Berry seeds are available in T3. Filling the pot recruits Lulucy and unlocks all ten two-plant recipes for either master.
+In T3, cut fruit through the cauldron mouth. Mature and giant fruit add 3% and 6%, or 4% and 7% for SlimeBerry. A Home Run adds two percentage points. Green fruit makes smoke. Berry seeds are available in T3. Filling the pot recruits Lulucy and unlocks all ten two-plant recipes for either master.
 
 T4 introduces JumpFrogs and FruitBees. Use a quake, bait, bubble or overhead fruit against frogs. Drag the reserve chime onto an empty hook. Click or swipe it to knock bees onto the slope before their gnawing destroys a vine. Damaged vines recover after the bees leave.
 
-T5 opens with a master choice. Start battle and drag arriving cards from the bottom belt onto hooks. A basic card can graft onto a compatible seed. Each conveyor planting yields one harvest. Six waiting cards pause delivery.
+The retained T5 conveyor stage opens with a master choice. Start battle and drag arriving cards from the bottom belt onto hooks. A basic card can graft onto a compatible seed. Each conveyor planting yields one harvest. Six waiting cards pause delivery.
 
 Unlocked garden battles charge one inspiration core per 100 points, up to two. Drag a ready seed over a base vine to preview the recipe and release to spend a core. Sandbox allows free grafts using a seed or another plant. Either order gives the same fruit. In Sandbox, right-click a hybrid to split it or a single plant to clear it. Drag a plant to the seed tray to clear the whole hook. Hold Shift while right-dragging to swap hooks. In Sandbox, use right-drag for plant grafting and left-click to cut fruit.
 
@@ -49,13 +49,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run.ps1
 
 The build script compiles and installs the release DLL, imports the Godot project, and runs a headless campaign and sandbox probe. Godot draws the scene and handles input and effects. The Rust core advances the orchard at 120 fixed simulation steps per second.
 
-The build also renders five 480×270 showcase PNGs. To regenerate them independently, use the rendering command below. The runner uses a temporary disk journal and checks the live stage state before each capture.
+The build also renders two 480×270 showcase PNGs of the four-stage route and the T4 final-wave warning. The runner uses an in-memory journal and advances the battle at a fixed step.
 
 ```powershell
-godot_console --path godot --resolution 480x270 --fixed-fps 30 --script res://scripts/showcase.gd
+godot_console --path godot --audio-driver Dummy --resolution 480x270 --fixed-fps 30 --script res://scripts/showcase.gd
 ```
 
-The images are written to `target/showcase_v07/`.
+The images are written to `target/showcase_v071/`.
 
 ## Web
 

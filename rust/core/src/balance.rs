@@ -8,7 +8,6 @@ use MonsterKind::{GreenSlime, IronBoar, Shield, WildHellhound};
 
 pub const SEED_COUNT: u64 = 128;
 const TICK_LIMIT: u32 = 120 * 240;
-const ACTION_PERIOD: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
@@ -22,6 +21,20 @@ pub enum Strategy {
 }
 
 impl Strategy {
+    fn reaction_ticks(self) -> u32 {
+        if self == Self::Casual {
+            102
+        } else {
+            66
+        }
+    }
+    fn decision_period(self) -> u32 {
+        if self == Self::Casual {
+            60
+        } else {
+            40
+        }
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Idle => "Idle",
@@ -106,6 +119,9 @@ pub const CONFIGS: [Config; 15] = [
 #[derive(Debug, Clone, Copy)]
 pub struct Outcome {
     pub seed: u64,
+    pub first_enemy_tick: Option<u32>,
+    pub first_threat_tick: Option<u32>,
+    pub plants_at_20: Option<usize>,
     pub gold: u32,
     pub replants: u32,
     pub grafts: u32,
@@ -128,15 +144,23 @@ pub fn meets_target(level: LevelId, strategy: Strategy, rate: f32, hp: f32, gold
         (T3, Casual) => rate >= 85.,
         (T2 | T3, Skilled) => rate >= 95.,
         (T4, BaseOnly) => rate <= 45.,
-        (T4, Skilled) => rate >= 85. && hp < 4.995,
-        (T4, Lulucy) => rate >= 85.,
+        (T4, Skilled | Lulucy) => rate >= 85. && (2.8..=4.5).contains(&hp),
         (T4, Greedy) => gold >= 60.,
         (T5, Skilled) => rate >= 90.,
         _ => true,
     }
 }
 
+#[derive(Clone, Copy)]
+enum Gesture {
+    Cut(usize, f32),
+    Sell,
+    Bat(Point),
+    Chime,
+}
+
 struct Player {
+    pending: std::collections::VecDeque<(u32, Gesture)>,
     strategy: Strategy,
     random: u64,
     withered: [bool; 6],
@@ -146,12 +170,46 @@ struct Player {
 }
 
 impl Player {
+    fn react(&mut self, orchard: &Orchard, gesture: Gesture) {
+        self.pending
+            .push_back((orchard.elapsed + self.strategy.reaction_ticks(), gesture));
+    }
+
+    fn execute(&mut self, orchard: &mut Orchard) {
+        while self
+            .pending
+            .front()
+            .is_some_and(|(due, _)| *due <= orchard.elapsed)
+        {
+            match self.pending.pop_front().unwrap().1 {
+                Gesture::Cut(slot, vx) => {
+                    if matches!(orchard.slots[slot], Some(SlotItem::Fruit(f)) if f.stage() != Stage::Small)
+                    {
+                        orchard.cut_fruit_angled(slot, vx);
+                    }
+                }
+                Gesture::Sell => {
+                    if matches!(orchard.slots[0], Some(SlotItem::Fruit(f)) if f.stage() != Stage::Small)
+                    {
+                        let hook = orchard.slot_snapshot(0).fruit_center;
+                        orchard.slash_cut(Point::new(hook.x + 5., hook.y + 5.), hook, -MAX_CUT_VX);
+                    }
+                }
+                Gesture::Bat(pos) => {
+                    orchard.trigger_home_run(pos);
+                }
+                Gesture::Chime => {
+                    orchard.click_cut(orchard.slot_snapshot(3).fruit_center);
+                }
+            }
+        }
+    }
     fn delay(&mut self) -> u32 {
         self.random = self
             .random
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1);
-        72 + ((self.random >> 32) % 109) as u32
+        ((self.random >> 32) % 109) as u32
     }
 
     fn act(&mut self, orchard: &mut Orchard) {
@@ -170,7 +228,7 @@ impl Player {
                         .count()
                         >= 2
                 {
-                    orchard.click_cut(orchard.slot_snapshot(3).fruit_center);
+                    self.react(orchard, Gesture::Chime);
                 }
             }
             let berry = if orchard.level.id == LevelId::T2 {
@@ -186,12 +244,12 @@ impl Player {
                 (3, BounceMelon),
                 (0, RedApple),
             ] {
-                if orchard.slots[slot].is_none()
-                    && orchard.plant_seed_card(kind, slot)
-                    && self.withered[slot]
-                {
-                    self.replants += 1;
-                    self.withered[slot] = false;
+                if orchard.slots[slot].is_none() && orchard.plant_seed_card(kind, slot) {
+                    if self.withered[slot] {
+                        self.replants += 1;
+                        self.withered[slot] = false;
+                    }
+                    break;
                 }
             }
             if self.strategy != Strategy::BaseOnly && orchard.inspiration >= 100. {
@@ -214,7 +272,7 @@ impl Player {
             if matches!(orchard.slots[3], Some(SlotItem::Chime { cooldown: 0 }))
                 && orchard.monsters.iter().any(|m| m.flying)
             {
-                orchard.click_cut(orchard.slot_snapshot(3).fruit_center);
+                self.react(orchard, Gesture::Chime);
             }
             if let Some(card) = orchard.cards.first().copied() {
                 if let Some(slot) = [4, 2, 5, 1, 0, 3]
@@ -232,7 +290,7 @@ impl Player {
                         && fruit.stage() == Stage::Mature
                         && fruit.age >= fruit.mature_ticks() + 45)
                 {
-                    orchard.cut_fruit(2);
+                    self.react(orchard, Gesture::Cut(2, 0.));
                 }
             }
         }
@@ -240,8 +298,8 @@ impl Player {
             Strategy::Casual => self.casual(orchard),
             Strategy::Greedy => {
                 if matches!(orchard.slots[0],Some(SlotItem::Fruit(f)) if f.stage()!=Stage::Small) {
-                    let hook = orchard.slot_snapshot(0).fruit_center;
-                    orchard.slash_cut(Point::new(hook.x + 5., hook.y + 5.), hook, -MAX_CUT_VX);
+                    self.react(orchard, Gesture::Sell);
+                    return;
                 }
                 self.skilled(orchard);
             }
@@ -265,14 +323,29 @@ impl Player {
                     delay
                 }
             };
+            if self
+                .pending
+                .iter()
+                .any(|(_, g)| matches!(g, Gesture::Cut(i, _) if *i == slot))
+            {
+                continue;
+            }
             let ready = fruit.age >= fruit.mature_ticks() + delay;
-            let nearby_threat = fruit.age >= fruit.mature_ticks() + delay / 5
-                && orchard
-                    .monsters
-                    .iter()
-                    .any(|monster| (6. ..=28.).contains(&(monster.pos.x - SLOTS[slot])));
-            if (ready || nearby_threat) && orchard.cut_fruit(slot) {
+            let nearby_threat = orchard
+                .monsters
+                .iter()
+                .any(|monster| (6. ..=28.).contains(&(monster.pos.x - SLOTS[slot])));
+            let approaching = orchard.monsters.iter().any(|m| {
+                let x = forecast_x(orchard, m, seconds(self.strategy.reaction_ticks()) + 0.65);
+                (x - SLOTS[slot]).abs() < 11.
+            });
+            if approaching
+                || (ready && fruit.kind != RedApple)
+                || (nearby_threat && fruit.stage() == Stage::Giant)
+            {
+                self.react(orchard, Gesture::Cut(slot, 0.));
                 self.casual_delay[slot] = None;
+                break;
             }
         }
         self.try_home_run(orchard, |monster| {
@@ -280,9 +353,9 @@ impl Player {
         });
     }
 
-    fn try_home_run(&self, orchard: &mut Orchard, target: impl Fn(&Monster) -> bool) -> bool {
+    fn try_home_run(&mut self, orchard: &mut Orchard, target: impl Fn(&Monster) -> bool) {
         if orchard.protagonist.home_run_cooldown > 0 {
-            return false;
+            return;
         }
         let bodies = orchard
             .bodies
@@ -318,15 +391,17 @@ impl Player {
                 best = Some((score, body.pos));
             }
         }
-        best.is_some_and(|(_, pos)| orchard.trigger_home_run(pos))
+        if let Some((_, pos)) = best {
+            self.react(orchard, Gesture::Bat(pos));
+        }
     }
 
-    fn skilled(&self, orchard: &mut Orchard) {
+    fn skilled(&mut self, orchard: &mut Orchard) {
         if let [last] = orchard.monsters.as_slice() {
             if matches!(last.kind, MonsterKind::JumpFrog | MonsterKind::FruitBee)
                 && last.pos.x < 290.
             {
-                orchard.trigger_home_run(last.pos);
+                self.react(orchard, Gesture::Bat(last.pos));
             }
         }
         self.try_home_run(orchard, |monster| {
@@ -339,7 +414,12 @@ impl Player {
             let Some(SlotItem::Fruit(fruit)) = orchard.slots[slot] else {
                 continue;
             };
-            if fruit.stage() == Stage::Small {
+            if self
+                .pending
+                .iter()
+                .any(|(_, g)| matches!(g, Gesture::Cut(i, _) if *i == slot))
+                || fruit.stage() == Stage::Small
+            {
                 continue;
             }
             let origin = Point::new(SLOTS[slot], TRELLIS_Y);
@@ -350,7 +430,7 @@ impl Player {
                 && orchard.protagonist.hp <= 3
                 && orchard.protagonist.digestion_cooldown == 0
             {
-                orchard.cut_fruit_angled(slot, -MAX_CUT_VX);
+                self.react(orchard, Gesture::Cut(slot, -MAX_CUT_VX));
                 continue;
             }
             let mut best = (0., 0.);
@@ -362,7 +442,8 @@ impl Player {
                 }
             }
             if best.0 >= 1. {
-                orchard.cut_fruit_angled(slot, best.1);
+                self.react(orchard, Gesture::Cut(slot, best.1));
+                break;
             }
         }
     }
@@ -480,6 +561,7 @@ pub fn run(config: Config, seed: u64) -> Outcome {
     let mut orchard = Orchard::with_progress(config.level, seed, alchemy);
     let mut player = Player {
         strategy: config.strategy,
+        pending: Default::default(),
         random: seed ^ 0x6cedf7,
         withered: [false; 6],
         replants: 0,
@@ -490,16 +572,29 @@ pub fn run(config: Config, seed: u64) -> Outcome {
         assert!(orchard.set_lulucy(true));
     }
     assert!(orchard.start_battle());
+    let mut plants_at_20 = None;
     for tick in 0..TICK_LIMIT {
         match orchard.phase {
             Phase::Victory | Phase::Defeat => break,
             _ => {}
         }
-        if tick % ACTION_PERIOD == 0 {
+        player.execute(&mut orchard);
+        if tick >= config.strategy.reaction_ticks()
+            && (tick - config.strategy.reaction_ticks()) % config.strategy.decision_period() == 0
+        {
             player.act(&mut orchard);
         }
         assert!(!(orchard.master() == Some(crate::Master::Lulucy) && orchard.hound().is_some()));
         orchard.step();
+        if orchard.elapsed == 20 * 120 {
+            plants_at_20 = Some(
+                orchard
+                    .slots
+                    .iter()
+                    .filter(|s| matches!(s, Some(SlotItem::Fruit(_))))
+                    .count(),
+            );
+        }
         for e in orchard.events.drain(..) {
             if let crate::VfxEvent::VineWithered(pos) = e {
                 if let Some(slot) = SLOTS.iter().position(|x| (x - pos.x).abs() < 20.) {
@@ -510,6 +605,9 @@ pub fn run(config: Config, seed: u64) -> Outcome {
     }
     Outcome {
         seed,
+        first_enemy_tick: orchard.stats.first_enemy_tick,
+        first_threat_tick: orchard.stats.first_threat_tick,
+        plants_at_20,
         gold: orchard.stage_gold,
         replants: player.replants,
         grafts: player.grafts,

@@ -57,6 +57,7 @@ fn twin_cut_and_pinball_fan_spawn_independent_projectiles_immediately() {
     ] {
         let mut g = isolated_sandbox();
         g.slots[0] = Some(SlotItem::Fruit(Fruit {
+            first_crop: false,
             kind,
             age: if stage == Stage::Giant {
                 kind.growth_ticks()
@@ -346,6 +347,7 @@ fn cut_pinball_cluster_can_ring_a_neighboring_chime() {
     let mut g = isolated_sandbox();
     g.slots.fill(None);
     g.slots[2] = Some(SlotItem::Fruit(Fruit {
+        first_crop: false,
         kind: Pinball,
         age: Pinball.mature_ticks(),
     }));

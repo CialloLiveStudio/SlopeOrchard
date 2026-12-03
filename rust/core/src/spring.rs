@@ -112,7 +112,11 @@ impl Orchard {
             return false;
         };
         self.cards.remove(i);
-        self.slots[slot] = Some(kind.into());
+        self.slots[slot] = Some(if self.slots[slot].is_none() {
+            SlotItem::Fruit(Fruit::planted(kind))
+        } else {
+            kind.into()
+        });
         self.vine_hp[slot] = 100.;
         self.heal_delay[slot] = 0;
         self.vines[slot].impulse(1.);
@@ -136,13 +140,13 @@ impl Orchard {
         let berry = body.kind == SlimeBerry;
         let base = match body.stage {
             Stage::Small => 0,
-            Stage::Mature if berry => 25,
-            Stage::Mature => 18,
-            Stage::Giant if berry => 45,
-            Stage::Giant => 35,
+            Stage::Mature if berry => 4,
+            Stage::Mature => 3,
+            Stage::Giant if berry => 7,
+            Stage::Giant => 6,
         };
         let bonus = base > 0 && body.home_run;
-        let gain = base + if bonus { 10 } else { 0 };
+        let gain = base + if bonus { 2 } else { 0 };
         if body.home_run {
             self.trick(Trick::Bat);
         }
@@ -251,7 +255,8 @@ impl Monster {
         };
         let x = target.map_or(CHIEF_X, |i| SLOTS[i] + 7.);
         let dx = x - self.pos.x;
-        self.pos.x += dx.clamp(-self.kind.speed() * DT, self.kind.speed() * DT);
+        let flight_step = 43. * 0.88 * DT;
+        self.pos.x += dx.clamp(-flight_step, flight_step);
         let y = if target.is_some() {
             TRELLIS_Y + 4. + (self.stride as f32 * 0.11).sin() * 2.
         } else {
