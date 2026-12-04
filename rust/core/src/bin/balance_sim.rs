@@ -7,7 +7,7 @@ fn main() {
         "{SEED_COUNT} seeds per configuration (0..{})",
         SEED_COUNT - 1
     );
-    println!("Level | Strategy | Win % | Mean HP | Mean stage G | Grafts | Replants | FirstEnemy(s) | FirstThreat(s) | Plants@20s");
+    println!("Level | Strategy | Win % | Mean HP | Mean banked G | Grafts | Replants | FirstEnemy(s) | FirstThreat(s) | Plants@20s | MeanClearSec");
     let mut safe_hp = 0.;
     let mut greedy_hp = 0.;
     let mut warns = 0;
@@ -41,10 +41,44 @@ fn main() {
         let plants = (!samples.is_empty())
             .then(|| samples.iter().sum::<usize>() as f32 / samples.len() as f32);
         let show = |value: Option<f32>| value.map_or_else(|| "-".into(), |v| format!("{v:.2}"));
+        let clears: Vec<_> = runs.iter().filter(|r| r.phase == Phase::Victory).collect();
+        let clear = (!clears.is_empty()).then(|| {
+            clears
+                .iter()
+                .map(|r| slope_orchard_core::balance::seconds(r.elapsed))
+                .sum::<f32>()
+                / clears.len() as f32
+        });
+        if cfg.level == LevelId::T1 && !clear.is_some_and(|v| (55.0..=65.0).contains(&v)) {
+            println!("[WARN] wolf recruitment time missed");
+            warns += 1;
+        }
+        if cfg.level == LevelId::T3 && !clears.is_empty() {
+            let feeds = clears.iter().map(|r| r.feeds).sum::<u32>() as f32 / clears.len() as f32;
+            println!(
+                "Cauldron {} mean successful feeds: {feeds:.2}",
+                cfg.strategy.name()
+            );
+            if !(6.0..=9.0).contains(&feeds) {
+                println!("[WARN] cauldron feed count missed");
+                warns += 1;
+            }
+        }
+        if cfg.level == LevelId::T3
+            && cfg.strategy == Strategy::Skilled
+            && !clear.is_some_and(|v| v > 45. && v < 90.)
+        {
+            println!("[WARN] cauldron clear time missed");
+            warns += 1;
+        }
+        if cfg.level == LevelId::Bees && cfg.strategy != Strategy::Idle && replants == 0 {
+            println!("[WARN] no replants");
+            warns += 1;
+        }
         println!(
-            "{:?} | {} | {:.2} | {:.2} | {:.2} | {} | {} | {} | {} | {}",
-            cfg.level,
-            if cfg.level == LevelId::T4 && cfg.strategy == Strategy::Skilled {
+            "{} | {} | {:.2} | {:.2} | {:.2} | {} | {} | {} | {} | {} | {}",
+            cfg.level.key(),
+            if cfg.level.late() && cfg.strategy == Strategy::Skilled {
                 "Skilled + Hellhound"
             } else {
                 cfg.strategy.name()
@@ -56,17 +90,20 @@ fn main() {
             replants,
             show(enemy),
             show(threat),
-            show(plants)
+            show(plants),
+            show(clear)
         );
-        if matches!(cfg.level, LevelId::T2 | LevelId::T3 | LevelId::T4)
-            && (runs.iter().any(|r| {
-                r.first_enemy_tick.is_none()
-                    || r.first_threat_tick.is_none()
-                    || r.plants_at_20.is_none()
-            }) || enemy.is_none_or(|t| t < 5.)
-                || threat.is_none_or(|t| t < 22.)
-                || (!matches!(cfg.strategy, Strategy::Idle | Strategy::StarterOnly)
-                    && plants.is_none_or(|p| p < 2.5)))
+        if matches!(
+            cfg.level,
+            LevelId::T2 | LevelId::Heavy | LevelId::T3 | LevelId::T4
+        ) && (runs.iter().any(|r| {
+            r.first_enemy_tick.is_none()
+                || r.first_threat_tick.is_none()
+                || r.plants_at_20.is_none()
+        }) || enemy.is_none_or(|t| t < 5.)
+            || threat.is_none_or(|t| t < 22.)
+            || (!matches!(cfg.strategy, Strategy::Idle | Strategy::StarterOnly)
+                && plants.is_none_or(|p| p < 2.5)))
         {
             println!("[WARN] opening tempo missed");
             warns += 1;
@@ -121,7 +158,11 @@ mod tests {
             let first = run(config, 7);
             let repeat = run(config, 7);
             assert!(matches!(first.phase, Phase::Victory | Phase::Defeat));
-            assert!(first.first_damage_tick.is_none_or(|t| t >= 15 * 120));
+            assert!(
+                first.first_damage_tick.is_none_or(|t| t >= 15 * 120),
+                "{config:?} {:?}",
+                first.first_damage_tick
+            );
             assert_eq!(first.phase, repeat.phase);
             assert_eq!(first.hp, repeat.hp);
             assert_eq!(first.first_damage_tick, repeat.first_damage_tick);

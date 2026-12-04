@@ -10,9 +10,49 @@ pub enum LevelId {
     T3,
     T4,
     T5,
+    Heavy,
+    Bowling,
+    Playground,
+    Frogs,
+    Bees,
     Sandbox,
 }
 
+impl LevelId {
+    pub const SPRING: [Self; 10] = [
+        Self::T1,
+        Self::T2,
+        Self::Heavy,
+        Self::T3,
+        Self::Bowling,
+        Self::Playground,
+        Self::Frogs,
+        Self::Bees,
+        Self::T4,
+        Self::T5,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::T1 => "1-1",
+            Self::T2 => "1-2",
+            Self::Heavy => "1-3",
+            Self::T3 => "1-4",
+            Self::Bowling => "1-5",
+            Self::Playground => "1-6",
+            Self::Frogs => "1-7",
+            Self::Bees => "1-8",
+            Self::T4 => "1-9",
+            Self::T5 => "1-10",
+            Self::Sandbox => "sandbox",
+        }
+    }
+    pub fn late(self) -> bool {
+        matches!(
+            self,
+            Self::Playground | Self::Frogs | Self::Bees | Self::T4 | Self::T5
+        )
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageMode {
     StandardPrep,
@@ -80,19 +120,18 @@ impl LevelDef {
             LevelId::T3 => &T3,
             LevelId::T4 => &T4,
             LevelId::T5 => &T5,
+            LevelId::Heavy => &HEAVY,
+            LevelId::Bowling => &BOWLING,
+            LevelId::Playground => &PLAYGROUND,
+            LevelId::Frogs => &FROGS,
+            LevelId::Bees => &BEES,
             LevelId::Sandbox => &SANDBOX,
         }
     }
 
     pub fn next_level(&self) -> Option<LevelId> {
-        match self.id {
-            LevelId::T1 => Some(LevelId::T2),
-            LevelId::T2 => Some(LevelId::T3),
-            LevelId::T3 => Some(LevelId::T4),
-            LevelId::T4 => Some(LevelId::T5),
-            LevelId::T5 => None,
-            LevelId::Sandbox => None,
-        }
+        let index = LevelId::SPRING.iter().position(|id| *id == self.id)?;
+        LevelId::SPRING.get(index + 1).copied()
     }
 }
 
@@ -141,15 +180,15 @@ static T1: LevelDef = LevelDef {
     companion: None,
     waves: &[
         WaveDef {
-            spawns: &[group(420, 386, 35, 5, &[GreenSlime])],
+            spawns: &[group(420, 245, 35, 3, &[GreenSlime])],
         },
         WaveDef {
-            spawns: &[group(100, 305, 48, 7, &[GreenSlime])],
+            spawns: &[group(100, 195, 48, 3, &[GreenSlime])],
         },
         WaveDef {
             spawns: &[
                 group(100, 270, 30, 4, &[GreenSlime]),
-                group(1210, 1, 45, 1, &[WildHellhound]),
+                group(385, 1, 45, 1, &[WildHellhound]),
             ],
         },
     ],
@@ -166,10 +205,10 @@ static T1: LevelDef = LevelDef {
     sandbox_reinforcements: None,
 };
 
-static T2: LevelDef = LevelDef {
-    id: LevelId::T2,
+static HEAVY: LevelDef = LevelDef {
+    id: LevelId::Heavy,
     mode: StageMode::StandardPrep,
-    display_name: "节奏压测",
+    display_name: "重甲碾压",
     initial_plants: &[(0, RedApple)],
     available_plants: &[RedApple, BounceMelon, BowlingPumpkin],
     initial_chime_slot: None,
@@ -224,13 +263,13 @@ static T3: LevelDef = LevelDef {
 static T5: LevelDef = LevelDef {
     id: LevelId::T5,
     mode: StageMode::Conveyor,
-    display_name: "传送带狂欢",
+    display_name: "春日丰收夜",
     initial_plants: &[],
     initial_chime_slot: Some(3),
     waves: &[
         WaveDef {
             spawns: &[group(
-                170,
+                290,
                 145,
                 60,
                 12,
@@ -239,7 +278,7 @@ static T5: LevelDef = LevelDef {
         },
         WaveDef {
             spawns: &[group(
-                45,
+                WARNING_TICKS,
                 120,
                 45,
                 18,
@@ -249,13 +288,15 @@ static T5: LevelDef = LevelDef {
         WaveDef {
             spawns: &[
                 group(
-                    30,
+                    WARNING_TICKS,
                     72,
                     59,
                     34,
                     &[IronBoar, JumpFrog, GreenSlime, Shield, FruitBee],
                 ),
-                group(480, 92, 180, 8, &[FruitBee, FruitBee, JumpFrog]),
+                group(WARNING_TICKS, 1, 0, 1, &[MonsterKind::BoarKing]),
+                group(WARNING_TICKS, 64, 22, 19, &[JumpFrog]),
+                group(480, 42, 50, 27, &[FruitBee, FruitBee, JumpFrog]),
             ],
         },
     ],
@@ -266,7 +307,7 @@ use MonsterKind::{FruitBee, JumpFrog};
 static T4: LevelDef = LevelDef {
     id: LevelId::T4,
     mode: StageMode::StandardPrep,
-    display_name: "蛙噪蜂扰",
+    display_name: "春季大考",
     initial_plants: &[(0, RedApple)],
     available_plants: &[RedApple, BounceMelon, BowlingPumpkin, SlimeBerry],
     initial_chime_slot: None,
@@ -330,4 +371,103 @@ static SANDBOX: LevelDef = LevelDef {
         u32::MAX,
         &[GreenSlime, IronBoar, Shield, JumpFrog, FruitBee],
     )),
+};
+
+static T2: LevelDef = LevelDef {
+    id: LevelId::T2,
+    display_name: "脆响与果筐",
+    available_plants: &[RedApple, BounceMelon],
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[group(0, 330, 32, 14, &[Shield, GreenSlime, GreenSlime])],
+        },
+        WaveDef {
+            spawns: &[group(WARNING_TICKS, 220, 36, 18, &[GreenSlime, Shield])],
+        },
+    ],
+    ..HEAVY
+};
+static BOWLING: LevelDef = LevelDef {
+    id: LevelId::Bowling,
+    display_name: "滚瓜大保龄",
+    initial_chime_slot: None,
+    waves: &[
+        WaveDef {
+            spawns: &[group(240, 130, 20, 13, &[GreenSlime, IronBoar])],
+        },
+        WaveDef {
+            spawns: &[group(180, 100, 20, 18, &[GreenSlime, GreenSlime, IronBoar])],
+        },
+        WaveDef {
+            spawns: &[group(WARNING_TICKS, 80, 20, 24, &[GreenSlime, IronBoar])],
+        },
+    ],
+    ..T5
+};
+static PLAYGROUND: LevelDef = LevelDef {
+    id: LevelId::Playground,
+    display_name: "杂交游乐场",
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[group(0, 206, 22, 21, &[Shield, IronBoar, GreenSlime])],
+        },
+        WaveDef {
+            spawns: &[group(
+                WARNING_TICKS,
+                120,
+                45,
+                31,
+                &[GreenSlime, Shield, IronBoar],
+            )],
+        },
+    ],
+    ..T4
+};
+static FROGS: LevelDef = LevelDef {
+    id: LevelId::Frogs,
+    display_name: "跃坡青蛙",
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[
+                group(0, 206, 22, 21, &[Shield, IronBoar, GreenSlime]),
+                group(360, 180, 35, 19, &[JumpFrog]),
+            ],
+        },
+        WaveDef {
+            spawns: &[group(
+                WARNING_TICKS,
+                120,
+                45,
+                31,
+                &[JumpFrog, JumpFrog, IronBoar, Shield],
+            )],
+        },
+    ],
+    ..T4
+};
+static BEES: LevelDef = LevelDef {
+    id: LevelId::Bees,
+    display_name: "蜂袭果架",
+    waves: &[
+        WARMUP,
+        WaveDef {
+            spawns: &[
+                group(0, 206, 22, 21, &[Shield, IronBoar, GreenSlime]),
+                group(720, 160, 35, 18, &[FruitBee]),
+            ],
+        },
+        WaveDef {
+            spawns: &[group(
+                WARNING_TICKS,
+                120,
+                45,
+                31,
+                &[FruitBee, IronBoar, Shield],
+            )],
+        },
+    ],
+    ..T4
 };

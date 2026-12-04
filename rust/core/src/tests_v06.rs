@@ -61,17 +61,17 @@ fn cauldron_uses_downward_mouth_crossing_and_clamps_capture() {
     let old = Point::new(CAULDRON.x, CAULDRON.y - 2.);
     for (kind, stage, gain) in [
         (RedApple, Stage::Small, 0),
-        (RedApple, Stage::Mature, 3),
-        (SlimeBerry, Stage::Mature, 4),
-        (RedApple, Stage::Giant, 6),
-        (SlimeBerry, Stage::Giant, 7),
+        (RedApple, Stage::Mature, 10),
+        (SlimeBerry, Stage::Mature, 14),
+        (RedApple, Stage::Giant, 20),
+        (SlimeBerry, Stage::Giant, 26),
     ] {
         for bat in [false, true] {
             let mut g = Orchard::new(LevelId::T3, 0);
             g.start_battle();
             let mut b = feed_body(kind, stage, bat);
             assert!(g.catch_in_cauldron(&mut b, old));
-            assert_eq!(g.cauldron_fill, gain + if bat && gain > 0 { 2 } else { 0 });
+            assert_eq!(g.cauldron_fill, gain + if bat && gain > 0 { 5 } else { 0 });
             assert!(
                 matches!(g.events.back(),Some(VfxEvent::CauldronFeed(_,s,_,bonus)) if *s==stage && *bonus==(bat && gain>0))
             );
@@ -85,13 +85,16 @@ fn cauldron_uses_downward_mouth_crossing_and_clamps_capture() {
     b.harvested = true;
     b.pos.x += 90.;
     assert!(!g.catch_in_cauldron(&mut b, old));
-    for _ in 0..15 {
+    for _ in 0..4 {
+        for _ in 0..300 {
+            g.step();
+        }
         let mut b = feed_body(SlimeBerry, Stage::Giant, false);
         assert!(g.catch_in_cauldron(&mut b, old));
     }
     assert_eq!((g.cauldron_fill, g.phase), (100, Phase::Victory));
     assert!(matches!(g.events.back(), Some(VfxEvent::CauldronFull(_))));
-    assert!(g.next_level() && g.grafting_unlocked() && g.set_lulucy(true));
+    assert!(g.next_level() && g.conveyor() && !g.set_lulucy(true));
 }
 
 #[test]
@@ -112,11 +115,11 @@ fn bat_can_deliver_a_ripe_apple_from_the_uphill_hook() {
     for _ in 0..45 {
         g.step();
     }
-    assert_eq!(g.cauldron_fill, 5);
+    assert_eq!(g.cauldron_fill, 15);
     assert!(g
         .events
         .iter()
-        .any(|e| matches!(e, VfxEvent::CauldronFeed(_, Stage::Mature, 5, true))));
+        .any(|e| matches!(e, VfxEvent::CauldronFeed(_, Stage::Mature, 15, true))));
 }
 
 #[test]
@@ -154,7 +157,7 @@ fn conveyor_backpressure_invalid_drops_synthesis_and_retry() {
     assert!(g.cut_fruit(1) && g.slots[1].is_none());
     g.phase = Phase::Defeat;
     assert!(g.retry(true));
-    assert!(g.cards.is_empty() && g.slots[0].is_none() && g.master() == Some(Master::Lulucy));
+    assert!(g.cards.len() == 3 && g.slots[0].is_none() && g.master() == Some(Master::Lulucy));
     let mut seen = Vec::new();
     for _ in 0..2500 {
         g.dispatch_card();

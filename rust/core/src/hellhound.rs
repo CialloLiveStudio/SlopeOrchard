@@ -279,7 +279,7 @@ impl Orchard {
         let max = config.patrol_end;
         let x = dog.pos.x;
         if let Some(boar) = self.monsters.iter_mut().find(|monster| {
-            monster.kind == MonsterKind::IronBoar
+            matches!(monster.kind, MonsterKind::IronBoar | MonsterKind::BoarKing)
                 && monster.hp > 0
                 && !monster.hit_companion
                 && monster.knockback < monster.kind.speed()
@@ -335,6 +335,7 @@ impl Orchard {
                                     monster.kind,
                                     MonsterKind::GreenSlime
                                         | MonsterKind::Shield
+                                        | MonsterKind::BoarKing
                                         | MonsterKind::IronBoar
                                 )
                         })

@@ -16,7 +16,7 @@ impl Orchard {
     }
 
     pub fn grafting_unlocked(&self) -> bool {
-        self.level.id == LevelId::Sandbox || (self.alchemy && self.level.id != LevelId::T1)
+        self.level.id == LevelId::Sandbox || (self.alchemy && self.level.id.late())
     }
 
     pub fn start_battle(&mut self) -> bool {
@@ -24,6 +24,15 @@ impl Orchard {
             return false;
         }
         self.phase = Phase::Battle;
+        if self.conveyor() {
+            for _ in 0..3 {
+                self.dispatch_tick = 0;
+                self.dispatch_card();
+            }
+            for card in &mut self.cards {
+                card.age = 44;
+            }
+        }
         true
     }
 

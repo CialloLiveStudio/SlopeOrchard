@@ -63,6 +63,8 @@ func _ready() -> void:
 	music.volume_db = -18.5
 	add_child(music)
 	scores["pastoral"] = _phrase([72,0,76,79,0,76,74,0,69,72,76,0,74,71,67,0,72,76,79,83,81,0,76,74,72,0,69,74,71,67,72,0],0.32,true)
+	sounds["hoof"] = _sample(0.15,95,32,0.29)
+	scores["harvest"] = _phrase([72,76,79,84,81,79,76,74,77,81,84,89,86,83,79,74],0.145,true,true)
 	scores["battle"] = _phrase([69,76,0,79,76,81,79,76,74,77,81,0,77,74,72,71,69,72,76,81,84,83,81,79,77,74,71,74,76,0,71,68],0.175,true,true)
 	scores["victory"] = _phrase([72,76,79,0,84,83,84,0],0.19,false)
 	sounds["tame"] = scores["victory"]

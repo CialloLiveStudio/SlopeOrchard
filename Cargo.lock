@@ -190,11 +190,11 @@ dependencies = [
 
 [[package]]
 name = "slope-orchard-core"
-version = "0.7.1"
+version = "0.8.0"
 
 [[package]]
 name = "slope-orchard-extension"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "godot",
  "serde",

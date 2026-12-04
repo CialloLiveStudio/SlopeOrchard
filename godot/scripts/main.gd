@@ -65,6 +65,7 @@ var audio: Node
 var world: Node2D
 var hud: Control
 var wave_label: Label
+var sandbox_result: Button
 var huge_wave_label: Label
 var hint: Label
 var next_button: Button
@@ -141,6 +142,8 @@ func _ready() -> void:
 			monster_flashes.append(monsters[3])
 		monsters.append(Art.sprite(spec[0],spec[1]))
 		monster_flashes.append(Art.sprite(spec[0],spec[1],true))
+	monsters.append(monsters[1])
+	monster_flashes.append(monster_flashes[1])
 	basket_sprite = Art.sprite(Art.BASKET, Art.BASKET_COLORS)
 	pot = Art.sprite(Art.CAULDRON,Art.POT_COLORS)
 	for lid in Art.POT_LIDS:
@@ -185,6 +188,8 @@ func _build_hud() -> void:
 	lulucy_button = _button(Vector2(256, 226), Vector2(86, 20), "", _toggle_lulucy)
 	retry_button = _button(Vector2(297, 234), Vector2(80, 24), "战前整备", func(): _retry(false))
 	next_button = _button(Vector2(386, 226), Vector2(85, 22), "开始守卫", _continue_run, true)
+	sandbox_result = _button(Vector2(291,226),Vector2(84,22),"满配沙盒",start_stage.bind("sandbox"))
+	sandbox_result.hide()
 	huge_wave_label = _label(HUGE_WAVE_BANNER.position, 17, "一大波怪物正在靠近！")
 	huge_wave_label.size = HUGE_WAVE_BANNER.size
 	huge_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -290,7 +295,7 @@ func _restart(level_id := "") -> void:
 	if level_id.is_empty():
 		bridge.reset_run()
 	else:
-		bridge.start_campaign_level(level_id, save.data.clears.has("t3") or (practice_run and level_id in ["t4","t5","sandbox"]))
+		bridge.start_campaign_level(level_id, save.data.clears.has("1-4") or practice_run or save.collected(15))
 	_reset_presentation()
 
 func _reset_presentation() -> void:
@@ -340,7 +345,10 @@ func _refresh_model() -> void:
 	if not practice_run and model.level_id != "sandbox":
 		if phase in [VICTORY, DEFEAT] and current_phase != phase:
 			save.settle(bridge,model.level_id,int(model.protagonist.hp) if phase == VICTORY else 0)
-	audio.score("victory" if phase == VICTORY else ("dusk" if phase == DEFEAT else ("battle" if phase in [WAVE, REINFORCEMENT] else "pastoral")))
+	audio.score("victory" if phase == VICTORY else ("dusk" if phase == DEFEAT else (("harvest" if model.level_id == "1-10" else "battle") if phase in [WAVE, REINFORCEMENT] else "pastoral")))
+	sandbox_result.visible = phase == VICTORY and model.level_id == "1-10"
+	if not practice_run and model.level_id == "1-10" and not save.collected(16) and model.monsters.any(func(m): return m.kind == 6):
+		save.commit(save.journal.discover(16))
 	current_phase = phase
 	wave_label.text = "满配沙盒" if phase == SANDBOX else ("%s · %s %d/%d" % [
 		str(model.level_id).to_upper(), model.level_name, model.wave, model.wave_count])
@@ -361,7 +369,7 @@ func _refresh_model() -> void:
 			var used: int = model.slots.filter(func(item): return item != null).size()
 			hint.text = "果架 %d/%d · 拖种子" % [used, model.plant_limit]
 			if not model.can_configure:
-				hint.text = {"t2":"拖种子到空架 · 向左斜切收果","t3":"在锅上方种果 · 切果入锅","t4":"风铃驱蜂 · 灵感满格后可嫁接"}.get(model.level_id, "")
+				hint.text = {"1-2":"拖种子到空架 · 向左斜切收果","1-4":"在锅上方种果 · 切果入锅","1-9":"风铃驱蜂 · 灵感满格后可嫁接"}.get(model.level_id, "")
 			if model.conveyor:
 				hint.text = "选择伙伴 · 开战后拖卡种植"
 			elif phase == SANDBOX:
@@ -374,7 +382,7 @@ func _refresh_model() -> void:
 			hint.text = "增援到达 · 拖一枚种子到发光空位，继续守卫"
 		VICTORY:
 			next_button.text = "下一关" if model.next_level != null else "关卡选择"
-			hint.text = "测试全解锁 · 练习完成" if practice_run else {"t1": "小黑加入果园", "t2": "炼金大锅已开放", "t3": "露露西加入 · 嫁接已开放", "t4": "果园守住了"}.get(model.level_id)
+			hint.text = "测试全解锁 · 练习完成" if practice_run else {"1-1": "小黑加入果园", "1-2": "重甲碾压已开放", "1-4": "露露西加入 · 嫁接已开放", "1-9": "春日丰收夜已开放"}.get(model.level_id,"果园守住了")
 		DEFEAT:
 			next_button.text = "直接重试"
 			hint.text = "果园失守"
@@ -528,7 +536,7 @@ func _garden_tool(id: int, item: Dictionary) -> void:
 	_refresh_model()
 
 func _has_chime() -> bool:
-	return model.level_id == "t4" and model.reserve.any(func(item): return item.type == "chime")
+	return model.level_id in ["1-8","1-9"] and model.reserve.any(func(item): return item.type == "chime")
 
 func _begin_drag(button: int, shift: bool) -> bool:
 	if button == MOUSE_BUTTON_LEFT and model.shears_enabled and model.phase in [WAVE,SANDBOX]:
@@ -558,7 +566,7 @@ func _begin_drag(button: int, shift: bool) -> bool:
 					dragged_item = CARD_DRAG + int(card.id)
 					drag_button = button
 					drag_swap = false
-					drag_item = {"type":"fruit","kind":card.kind,"stage":1,"scale":1.0,"hanging":true,"giant_age":0}
+					drag_item = {"type":"shears" if card.shears else "fruit","kind":card.kind,"stage":1,"scale":1.0,"hanging":true,"giant_age":0}
 					return true
 		return false
 	if not model.can_configure and model.phase != REINFORCEMENT:
@@ -665,7 +673,17 @@ func _paint_hud() -> void:
 		hud.draw_string(FONT,Vector2(239,18),"本局金币 %dG" % model.stage_gold,HORIZONTAL_ALIGNMENT_RIGHT,117,11,GOLD)
 	if huge_wave_label.visible:
 		Art.draw_huge_wave_banner(hud, HUGE_WAVE_BANNER)
-	if current_phase in [VICTORY, DEFEAT]:
+	if current_phase == VICTORY and model.level_id == "1-10":
+		var panel := Rect2(94,65,292,123)
+		hud.draw_rect(panel,INK)
+		hud.draw_rect(panel,GOLD,false,2)
+		var hearts_total := 0
+		for hp in save.data.clears.values():
+			hearts_total += int(hp)
+		var collected: int = save.data.fruits.size()+save.data.companions.size()+save.data.encounters.size()
+		for line in [["春季章完结 · 丰收之夜",98,19,GOLD],["春季红心   %d / 50" % hearts_total,129,14,PAPER],["果园图鉴   %d / 17" % collected,151,13,PAPER],["总金币   %dG" % save.data.gold,173,13,GOLD]]:
+			hud.draw_string(FONT,Vector2(94,line[1]),line[0],HORIZONTAL_ALIGNMENT_CENTER,292,line[2],line[3])
+	elif current_phase in [VICTORY, DEFEAT]:
 		var won := current_phase == VICTORY
 		var trim := GOLD if won else Color("#bd8382")
 		hud.draw_rect(Rect2(134,76,212,108),INK)
@@ -699,6 +717,9 @@ func _paint_hud() -> void:
 			var rect := _card_rect(i,c.age)
 			hud.draw_rect(rect,INK)
 			hud.draw_rect(rect.grow(-2),Color("#f0d9ac") if c.kind<4 else Color("#dbc0ee"))
+			if c.shears:
+				_draw_shears(hud,rect.get_center())
+				continue
 			hud.draw_texture_rect(fruit_textures[int(c.kind)],Rect2(rect.get_center()-Vector2(10,10),Vector2(20,20)),false)
 	else:
 		hud.draw_rect(Rect2(0, 245, int(hint.get_minimum_size().x) + 24, 19), Color("#263146d9"))
@@ -853,9 +874,16 @@ func _paint_barricade(barrier: Dictionary) -> void:
 func _paint_cauldron() -> void:
 	var lip := _vec(model.cauldron.pos)
 	_stamp(pot,lip+Vector2(0,8))
-	for i in 4:
-		var rise := fposmod(elapsed*11+i*4,14)
-		world.draw_rect(Rect2((lip+Vector2(-9+i*6,-rise)).round(),Vector2(2,2)),Color("#e4a2ff"))
+	for i in (7 if model.cauldron.brew_ticks > 0 else 2):
+		var rise := fposmod(elapsed*17+i*5,19)
+		world.draw_rect(Rect2((lip+Vector2(-12+i*4+sin(rise*0.3)*2,-rise)).round(),Vector2(2,2)),Color("#e4a2ff"))
+	if model.cauldron.brew_ticks > 0:
+		world.draw_rect(Rect2(lip+Vector2(32,-5),Vector2(25,11)),INK)
+		world.draw_string(FONT,lip+Vector2(33,4),"%.1fs" % (model.cauldron.brew_ticks/120.0),HORIZONTAL_ALIGNMENT_LEFT,24,9,PAPER)
+		var jump := absf(sin(model.cauldron.brew_ticks*0.06))*4
+		world.draw_rect(Rect2(lip+Vector2(-12,-3-jump),Vector2(24,3)), Color("#9255ab"))
+		world.draw_circle(lip+Vector2(24,1),7,INK)
+		world.draw_arc(lip+Vector2(24,1),5,-PI/2,-PI/2+TAU*model.cauldron.brew_ticks/300.0,20,Color("#ebb5ff"),2)
 	var emote := Vector2.ZERO
 	for e in effects:
 		if e.has("brew") and e.brew > 0:
@@ -891,15 +919,20 @@ func _paint_world() -> void:
 				var sway := roundi(sin(elapsed*0.8+x*0.09))
 				world.draw_texture(canopy,Vector2(x-7+shift+sway,Art.hill_y(x,true)-19))
 	world.draw_texture(background, Vector2.ZERO)
-	if model.level_id == "t2":
+	if model.level_id == "1-2":
 		world.draw_rect(Rect2(0,0,480,270), Color("#829ecc24"))
-	elif model.level_id in ["t4","t5"]:
+	elif model.level_id in ["1-9","1-10"]:
 		world.draw_rect(Rect2(0,0,480,270), Color("#ff965866"))
 		var lamp := Vector2(55,124)
 		world.draw_circle(lamp,9+roundf(sin(elapsed*2)),Color("#ae73dd48"))
 		world.draw_circle(lamp,5,Color("#cd92f17a"))
 		world.draw_rect(Rect2(53,119,4,6),Color("#ffe0ff"))
 		world.draw_line(Vector2(55,113),Vector2(55,118),INK)
+	if model.level_id == "1-10":
+		for i in 16:
+			var glow := Vector2(fposmod(31*i+elapsed*3,480),78+fposmod(19*i,93)+sin(elapsed+i)*4)
+			world.draw_circle(glow,3,Color("#ffc96a40"))
+			world.draw_rect(Rect2(glow.round(),Vector2(2,2)),Color("#ffdd8c"))
 	for i in 7:
 		var petal := Vector2(fposmod(53*i+elapsed*(4+i%3),480), 79+fposmod(i*13+elapsed*2,89))
 		petal.x += sin(elapsed+i)*3
@@ -1028,7 +1061,10 @@ func _paint_world() -> void:
 				if body.near_shatter:
 					world.draw_line(at+Vector2(0,4), at+Vector2(-side*3,8), INK, 2)
 					world.draw_rect(Rect2(pos+Vector2(side*3,6+int(elapsed*12)%4), Vector2(2,3)), GREEN)
-	for enemy in model.monsters:
+	var enemies: Array = model.monsters
+	if model.level_id == "1-10":
+		enemies = enemies.filter(func(m): return m.kind != 6) + enemies.filter(func(m): return m.kind == 6)
+	for enemy in enemies:
 		if enemy.kind == 3:
 			continue # The wild enemy is drawn from the hellhound snapshot.
 		var pos := _vec(enemy.pos)
@@ -1058,16 +1094,22 @@ func _paint_world() -> void:
 		if enemy.kind == 0:
 			var lift := clampf(_ground(pos.x) - 7.0 - pos.y, 0, 7)
 			squash = Vector2(1.08 - lift * 0.028, 0.87 + lift * 0.045)
+		if enemy.kind == 6:
+			squash *= 1.45
 		var texture := monster_flashes[int(enemy.kind)] if struck else monsters[int(enemy.kind)]
 		var offset := -1 if enemy.kind == 2 else (2 if enemy.kind == 0 else 3)
 		_stamp(texture, pos + Vector2(0, offset), squash)
-		var lid := _shield_lid(int(enemy.lid_hp))
+		if enemy.kind == 6:
+			world.draw_colored_polygon(PackedVector2Array([pos+Vector2(-13,-13),pos+Vector2(-9,-9),pos+Vector2(-5,-16),pos+Vector2(-1,-9),pos+Vector2(3,-13),pos+Vector2(1,-5),pos+Vector2(-11,-5)]), GOLD)
+			for plate in int(enemy.lid_hp):
+				world.draw_line(pos+Vector2(1,-5+plate*3),pos+Vector2(13,-1+plate*3),PAPER,2)
+		var lid := _shield_lid(int(enemy.lid_hp)) if enemy.kind != 6 else null
 		if lid != null:
 			world.draw_set_transform((pos + Vector2(0, -7)).round(), (3 - enemy.lid_hp) * 0.19)
 			_stamp(lid, Vector2.ZERO)
 			world.draw_set_transform(Vector2.ZERO)
 		var width := 12 if enemy.kind == 0 else 16
-		var bar := (pos + Vector2(-width / 2.0, -10 if enemy.kind == 0 else -14)).round()
+		var bar := (pos + Vector2(-width / 2.0, -22 if enemy.kind == 6 else (-10 if enemy.kind == 0 else -14))).round()
 		world.draw_rect(Rect2(bar, Vector2(width, 3)), INK)
 		world.draw_rect(Rect2(bar + Vector2.ONE, Vector2(ceili((width - 2) * enemy.hp / enemy.max_hp), 1)), Color("#ed7958"))
 	# Keep the candy visible among diners sharing the same stretch of slope.
@@ -1078,7 +1120,7 @@ func _paint_world() -> void:
 	if model.hellhound.present:
 		_paint_hellhound(model.hellhound)
 	if dragged_item >= 0:
-		if dragged_item == SHEARS:
+		if dragged_item == SHEARS or drag_item.get("type") == "shears":
 			_draw_shears(world, mouse-world.position)
 		else:
 			_stamp_item(drag_item, mouse - world.position, -1)
@@ -1345,7 +1387,10 @@ func _effect(event: Array, combo_hit := false) -> void:
 			audio.play("munch")
 		"bee_down":
 			_debris(pos,GOLD,6)
-		"card":
+		"hoof":
+			shake = maxf(shake,0.9)
+			audio.play("hoof")
+		"card", "shears_card":
 			audio.play("card")
 		"synthesis":
 			if shell.page == "Game" and not practice_run:
@@ -1469,7 +1514,7 @@ func _effect(event: Array, combo_hit := false) -> void:
 			var duration := 0.95 if event[0] == "tamed" else 0.65
 			if event[0] == "tamed":
 				wild_reaction.clear()
-				if model.level_id == "t1" and not practice_run:
+				if model.level_id == "1-1" and not practice_run:
 					save.commit(save.journal.discover(14))
 			effects.append({"pos": pos, "until": elapsed + duration, "hearts": duration})
 			_debris(pos - Vector2(0, 8), GOLD, 10)

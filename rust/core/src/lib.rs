@@ -16,6 +16,7 @@ pub use hellhound::{Hellhound, HellhoundState, WildAction};
 pub use levels::{CompanionDef, LevelDef, LevelId, SpawnGroup, StageMode, TameFightDef, WaveDef};
 pub use loadout::PlantSource;
 pub mod balance;
+pub mod journal;
 
 pub const DT: f32 = 1.0 / 120.0;
 pub const TRELLIS_Y: f32 = 62.0;
@@ -300,6 +301,11 @@ impl Body {
     }
 
     fn damage(&self, kind: MonsterKind) -> u8 {
+        let kind = if kind == MonsterKind::BoarKing {
+            MonsterKind::IronBoar
+        } else {
+            kind
+        };
         let base = match (self.kind.impact_class(), self.stage, kind) {
             (_, Stage::Small, _) => return 1,
             (ImpactClass::Berry, _, _) => 1,
@@ -338,12 +344,14 @@ pub enum MonsterKind {
     WildHellhound,
     JumpFrog,
     FruitBee,
+    BoarKing,
 }
 
 impl MonsterKind {
     pub fn hp(self) -> u8 {
         match self {
             Self::GreenSlime => 3,
+            Self::BoarKing => 30,
             Self::IronBoar => 9,
             Self::Shield => 6,
             Self::WildHellhound => 1,
@@ -355,6 +363,7 @@ impl MonsterKind {
     pub fn radius(self) -> f32 {
         match self {
             Self::GreenSlime => 7.,
+            Self::BoarKing => 14.5,
             Self::IronBoar => 10.,
             Self::Shield => 9.,
             Self::WildHellhound => 12.,
@@ -366,6 +375,7 @@ impl MonsterKind {
     pub fn speed(self) -> f32 {
         match self {
             Self::GreenSlime => 29. * 0.85,
+            Self::BoarKing => 20. * 0.85,
             Self::IronBoar => 20. * 0.85,
             Self::Shield => 24. * 0.85,
             Self::WildHellhound => 48. * 0.85,
@@ -455,6 +465,8 @@ pub enum VfxEvent {
     BeeDown(Point),
     FruitRuined(Point, FruitKind),
     CardArrived(FruitKind),
+    ShearsArrived,
+    HeavyHoof(Point),
     Synthesis(Point, FruitKind),
     StickyRoll(Point),
     StickyCatch(Point),
@@ -646,6 +658,7 @@ pub struct Orchard {
     alchemy: bool,
     sonic_waves: Vec<(Point, u8)>,
     pub cauldron_fill: u8,
+    pub brew_ticks: u32,
     pub cards: Vec<ConveyorCard>,
     dispatch_tick: u32,
     dispatch_count: u32,
@@ -720,9 +733,10 @@ impl Orchard {
             companion_unlocked: level.companion_enabled,
             stats: RunStats::default(),
             master: level.companion_enabled.then_some(Master::Hellhound),
-            alchemy: alchemy || matches!(id, LevelId::T4 | LevelId::T5),
+            alchemy: alchemy || id.late() || id == LevelId::Bowling,
             sonic_waves: Vec::new(),
             cauldron_fill: 0,
+            brew_ticks: 0,
             cards: Vec::new(),
             dispatch_tick: 0,
             dispatch_count: 0,
@@ -733,7 +747,7 @@ impl Orchard {
             spawned: vec![0; level.waves.first().map_or(1, |wave| wave.spawns.len())],
             next_id: 1,
         };
-        if id == LevelId::T4 {
+        if matches!(id, LevelId::Bees | LevelId::T4) {
             orchard.reserve.push(SlotItem::Chime { cooldown: 0 });
         }
         if sandbox {
@@ -769,7 +783,7 @@ impl Orchard {
     }
 
     pub fn equip_chime(&mut self, slot: usize) -> bool {
-        if self.level.id == LevelId::T4
+        if matches!(self.level.id, LevelId::Bees | LevelId::T4)
             && self.phase == Phase::Battle
             && matches!(self.slots.get(slot), Some(None))
         {
@@ -1543,6 +1557,7 @@ impl Orchard {
             };
             let resistance = match (kind, body.kind.impact_class(), body.stage) {
                 (MonsterKind::Shield, ImpactClass::Pumpkin, Stage::Mature) => 2.8,
+                (MonsterKind::BoarKing, _, _) => 4.2,
                 (MonsterKind::IronBoar, _, _) => 2.1,
                 _ => 1.,
             };
@@ -1576,7 +1591,10 @@ impl Orchard {
                 }
                 ImpactClass::Pumpkin => {
                     self.events.push_back(VfxEvent::PumpkinBowl(body.pos));
-                    if matches!(kind, MonsterKind::IronBoar | MonsterKind::Shield) {
+                    if matches!(
+                        kind,
+                        MonsterKind::BoarKing | MonsterKind::IronBoar | MonsterKind::Shield
+                    ) {
                         body.heavy_hits += 1;
                         if body.stage == Stage::Mature || body.heavy_hits >= body.heavy_limit() {
                             body.rolling = true;
@@ -1664,7 +1682,11 @@ impl Orchard {
             id,
             kind,
             hp: kind.hp(),
-            lid_hp: if kind == MonsterKind::Shield { 3 } else { 0 },
+            lid_hp: match kind {
+                MonsterKind::Shield => 3,
+                MonsterKind::BoarKing => 2,
+                _ => 0,
+            },
             pos,
             knockback: 0.,
             stride: 0,
@@ -1889,12 +1911,27 @@ impl Orchard {
         }
     }
 
-    fn timed_waves(&self) -> bool {
-        matches!(self.level.id, LevelId::T2 | LevelId::T3 | LevelId::T4)
+    fn wave_starts(&self) -> Option<[u32; 2]> {
+        match self.level.id {
+            LevelId::Sandbox | LevelId::T5 => None,
+            LevelId::T1 => Some([15 * 120, 38 * 120 + 90]),
+            _ => Some([levels::PROBE_START, levels::FINALE_START]),
+        }
     }
 
     pub fn huge_wave_banner_ticks(&self) -> u32 {
-        if self.phase == Phase::Battle && self.timed_waves() && self.wave == 3 {
+        if self.phase == Phase::Battle && self.level.id == LevelId::T4 && self.wave == 1 {
+            let until = levels::PROBE_START + 1 - self.elapsed;
+            return if until <= levels::WARNING_TICKS {
+                until
+            } else {
+                0
+            };
+        }
+        if self.phase == Phase::Battle
+            && ((self.wave == 3 && self.level.id != LevelId::T1)
+                || (self.wave == 2 && self.level.id == LevelId::T5))
+        {
             levels::WARNING_TICKS.saturating_sub(self.tick.saturating_sub(1))
         } else {
             0
@@ -1902,11 +1939,9 @@ impl Orchard {
     }
 
     fn battle_tick(&mut self) {
-        if self.timed_waves()
-            && matches!(
-                (self.wave, self.elapsed),
-                (1, levels::PROBE_START) | (2, levels::FINALE_START)
-            )
+        if self
+            .wave_starts()
+            .is_some_and(|starts| starts.get(self.wave - 1) == Some(&self.elapsed))
         {
             self.advance_wave();
         }
@@ -1917,6 +1952,7 @@ impl Orchard {
         } else {
             level.waves[self.wave - 1].spawns
         };
+        self.brew_ticks = self.brew_ticks.saturating_sub(1);
         self.dispatch_card();
         self.spawn_due(groups);
         self.tick += 1;
@@ -1965,6 +2001,15 @@ impl Orchard {
         }
         self.advance_sonic_waves();
         self.move_monsters();
+        if self.elapsed % 96 == 0 {
+            if let Some(king) = self
+                .monsters
+                .iter()
+                .find(|m| m.kind == MonsterKind::BoarKing && m.dizzy == 0)
+            {
+                self.events.push_back(VfxEvent::HeavyHoof(king.pos));
+            }
+        }
         self.update_vine_health();
         self.update_companion();
         let mut bodies = std::mem::take(&mut self.bodies).into_iter();
@@ -2041,7 +2086,7 @@ impl Orchard {
             }
         }
         if self.phase == Phase::Battle
-            && (!self.timed_waves() || self.wave == 3)
+            && (self.wave_starts().is_none() || self.wave == 3)
             && self.level.id != LevelId::T3
             && self.monsters.is_empty()
             && self.bodies.iter().all(|b| b.passengers.is_empty())
@@ -2063,6 +2108,8 @@ mod tests_v041;
 mod tests_v06;
 #[cfg(test)]
 mod tests_v07;
+#[cfg(test)]
+mod tests_v08;
 
 #[cfg(test)]
 mod tests {
@@ -2273,7 +2320,7 @@ mod tests {
         assert!(!t1.equip_chime(0));
         assert!(t1.hellhound.is_none());
         let t2 = Orchard::new(LevelId::T2, 42);
-        assert_eq!(t2.level().display_name, "节奏压测");
+        assert_eq!(t2.level().display_name, "脆响与果筐");
         assert!(t2.hellhound.is_some());
         assert!(t2
             .level()
@@ -2309,7 +2356,7 @@ mod tests {
         for _ in 0..2 {
             orchard.end_wave();
         }
-        for _ in 0..1300 {
+        while orchard.hellhound.is_none() {
             orchard.step();
         }
         let config = orchard.level().tame_fight.unwrap();

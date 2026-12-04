@@ -8,12 +8,12 @@ const LINEN := Color("#ebdfb9")
 const INK := Color("#283b40")
 const JAM := Color("#a64247")
 const GOLD := Color("#edb35f")
-const LEVELS := ["t1", "t2", "t3", "t4"]
-const NAMES := ["初遇黑狼", "节奏压测", "炼金大锅", "蛙噪蜂扰"]
-const GROUPS := ["原生", "强化", "杂交", "伙伴"]
-const PAGES := [[0,1,2,3], [4,5,6,7], [8,9,10,11,12,13], [14,15]]
-const STOPS := [Vector2(60,112), Vector2(180,97), Vector2(300,109), Vector2(420,97)]
-const STAGE_ICONS := [14, 1, 15, 12]
+const LEVELS := ["1-1","1-2","1-3","1-4","1-5","1-6","1-7","1-8","1-9","1-10"]
+const NAMES := ["初遇黑狼","脆响与果筐","重甲碾压","炼金大锅","滚瓜大保龄","杂交游乐场","跃坡青蛙","蜂袭果架","春季大考","春日丰收夜"]
+const GROUPS := ["原生","强化","杂交","伙伴","精英"]
+const PAGES := [[0,1,2,3], [4,5,6,7], [8,9,10,11,12,13], [14,15], [16]]
+const STOPS := [Vector2(48,83), Vector2(142,83), Vector2(236,83), Vector2(330,83), Vector2(424,83), Vector2(424,166), Vector2(330,166), Vector2(236,166), Vector2(142,166), Vector2(48,166)]
+const STAGE_ICONS := [14,1,2,15,6,11,4,7,10,16]
 var game: Node
 var page := "Title"
 var group := 0
@@ -39,9 +39,10 @@ func open(screen: String) -> void:
 			for i in LEVELS.size():
 				var id: String = LEVELS[i]
 				var available: bool = game.save.journal.stage_open(id)
-				var button := _button(id, NAMES[i], Rect2(20+120*i,193,82,23),
+				var button := _button(id, NAMES[i], Rect2(STOPS[i]+Vector2(-43,19),Vector2(86,20)),
 					game.start_stage.bind(id, test_unlock), available)
 				button.disabled = not available and not test_unlock
+			_button("sandbox","满配沙盒",Rect2(14,238,82,22),game.start_stage.bind("sandbox"))
 			_button("test", ("[x] " if test_unlock else "[ ] ") + "测试全解锁", Rect2(366,239,102,22), _toggle_test)
 		"Almanac":
 			_header_buttons("关卡选择", "StageSelect")
@@ -78,6 +79,8 @@ func _icon(id: int, at: Vector2, extent: float, locked := false) -> void:
 	var tex: Texture2D
 	if id == 14:
 		tex = game.hound_frames.patrol[0]
+	elif id == 16:
+		tex = game.monsters[1]
 	elif id == 15:
 		tex = game.lulucy_sprite
 	else:
@@ -107,37 +110,33 @@ func _draw() -> void:
 		_text(badge.position+Vector2(0,16),"总金币 %dG" % game.save.data.gold,11,CREAM,int(badge.size.x),HORIZONTAL_ALIGNMENT_CENTER)
 
 func _draw_route() -> void:
-	_text(Vector2(17,55), "果园小径", 17, PINE)
+	_text(Vector2(17,55), "春季果园小径", 17, PINE)
 	_text(Vector2(320,53), "通关  %d / %d" % [LEVELS.filter(func(id): return game.save.data.clears.has(id)).size(), LEVELS.size()], 12, MOSS, 145, HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_rect(Rect2(0,65,480,76), LINEN)
-	var path := PackedVector2Array([Vector2(0,123)]+STOPS+[Vector2(479,92)])
+	var path := PackedVector2Array(STOPS.slice(0,5)+[Vector2(459,98),Vector2(469,122),Vector2(459,151)]+STOPS.slice(5))
 	draw_polyline(path, MOSS, 5)
 	draw_polyline(path, CREAM, 1)
 	for i in LEVELS.size():
 		var id: String = LEVELS[i]
 		var p: Vector2 = STOPS[i]
-		var clear: bool = game.save.data.clears.has(id)
 		var available: bool = game.save.journal.stage_open(id)
-		var color := PINE if available else Color("#68796e")
-		draw_circle(p,23,color)
-		draw_circle(p,20,CREAM if available else LINEN)
-		_icon(STAGE_ICONS[i],p,28,not available)
-		_text(Vector2(p.x-34,p.y-24),id.to_upper(),11,color,68,HORIZONTAL_ALIGNMENT_CENTER)
-		var x := 16+i*120
-		_plate(Rect2(x,145,90,78), Color("#fff7df"), MOSS)
-		draw_rect(Rect2(x+5,151,50,14), MOSS if clear else LINEN)
-		_text(Vector2(x+5,162),"已通关" if clear else ("待守卫" if available else "未开放"),10,CREAM if clear else INK,50,HORIZONTAL_ALIGNMENT_CENTER)
-		var companions: Array = [15 if i == 2 else 14]
-		for j in companions.size():
-			_icon(companions[j], Vector2(x+73-j*24,158),21,not game.save.collected(companions[j]))
-		_text(Vector2(x+6,184),"最佳",11,INK)
+		draw_circle(p,18,PINE if available else MOSS)
+		draw_circle(p,16,CREAM if available else LINEN)
+		_icon(STAGE_ICONS[i],p,23,not available)
+		if i == 4:
+			for offset in [Vector2(4,-8),Vector2(8,-6)]:
+				draw_rect(Rect2(p+offset,Vector2(2,7)),Color("#f9eee2"))
+				draw_rect(Rect2(p+offset+Vector2(0,2),Vector2(2,1)),JAM)
+		if i == 9:
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-8,-17),p+Vector2(-4,-14),p+Vector2(0,-20),p+Vector2(4,-14),p+Vector2(8,-17),p+Vector2(6,-10),p+Vector2(-6,-10)]),GOLD)
+		draw_rect(Rect2(p+Vector2(18,-12),Vector2(30,13)),CREAM)
+		_text(p+Vector2(19,-2),id,11,PINE)
 		for j in 5:
-			draw_texture_rect(game.hearts[0 if j < game.save.data.clears.get(id,0) else 1],Rect2(x+31+j*11,175,10,9),false)
-	_text(Vector2(17,254),"通关后开放下一站",11,MOSS)
+			draw_texture_rect(game.hearts[0 if j < game.save.data.clears.get(id,0) else 1],Rect2(p+Vector2(-25+j*10,41),Vector2(9,8)),false)
 
 func _draw_book() -> void:
 	_text(Vector2(15,53), "果园收藏", 17, PINE)
-	_text(Vector2(315,52), "已收集  %d / 16" % (game.save.data.fruits.size()+game.save.data.companions.size()), 12, MOSS, 150, HORIZONTAL_ALIGNMENT_RIGHT)
+	_text(Vector2(315,52), "已收集  %d / 17" % (game.save.data.fruits.size()+game.save.data.companions.size()+game.save.data.encounters.size()), 12, MOSS, 150, HORIZONTAL_ALIGNMENT_RIGHT)
 	var ids: Array = PAGES[group]
 	var columns := 3 if ids.size() == 6 else 2
 	var width := 145 if columns == 3 else 221

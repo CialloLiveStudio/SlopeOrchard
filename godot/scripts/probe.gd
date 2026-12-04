@@ -47,19 +47,19 @@ func _run() -> void:
 	_check(game.background.get_size() == Vector2(480, 270), "Pixel pipeline dimensions")
 	_check(game.shell.page == "Title" and not game.hud.visible and game.mute_button.is_visible_in_tree(), "Initial Title")
 	game.shell.buttons.stages.pressed.emit()
-	_check(game.shell.page == "StageSelect" and game.shell.buttons.t2.disabled and game.shell.buttons.t4.disabled and not game.shell.buttons.has("t5"), "Four-stage roadmap gates")
+	_check(game.shell.page == "StageSelect" and game.shell.buttons["1-2"].disabled and game.shell.buttons["1-9"].disabled and game.shell.buttons["1-10"].disabled, "Ten-stage roadmap gates")
 	game.shell.buttons.test.pressed.emit()
-	_check(not game.shell.buttons.t4.disabled, "Practice stage selection")
-	game.shell.buttons.t4.pressed.emit()
+	_check(not game.shell.buttons["1-9"].disabled, "Practice stage selection")
+	game.shell.buttons["1-9"].pressed.emit()
 	_check(game.practice_run and not game.save.collected(15) and not game.save.data.started, "Practice altered campaign")
 	game.home_button.pressed.emit()
 	game.shell.buttons.stages.pressed.emit()
 	game.shell.buttons.test.pressed.emit()
 	game.shell.buttons.other.pressed.emit()
-	_check(game.shell.page == "Almanac" and game.save.entries.size() == 16 and game.save.data.fruits.size() == 3, "Default collection")
+	_check(game.shell.page == "Almanac" and game.save.entries.size() == 17 and game.save.data.fruits.size() == 1, "Default collection")
 	game.shell.buttons.other.pressed.emit()
-	game.shell.buttons.t1.pressed.emit()
-	_check(game.model.stage == "Prep" and game.model.level_id == "t1", "Initial formal Prep")
+	game.shell.buttons["1-1"].pressed.emit()
+	_check(game.model.stage == "Prep" and game.model.level_id == "1-1", "Initial formal Prep")
 	_check(game.model.preview == [0.0, 3.0] and game.next_button.text == "开始守卫", "T1 preview and start")
 	await _check_green_input(game)
 	_check_campaign(game)
@@ -73,7 +73,7 @@ func _run() -> void:
 	game.queue_free()
 	await create_timer(0.15).timeout
 	if failures == 0:
-		print("Slope Orchard v0.7.1 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, single master, audio, live cards, shears, chime, slow motion, grafting and gold settlement.")
+		print("Slope Orchard v0.8.0 probe passed: Title -> StageSelect -> Almanac -> Prep -> Battle, campaign records, practice isolation, Sandbox, 10 recipes, cargo, retries, single master, audio, live cards, shears, chime, slow motion, grafting and gold settlement.")
 	quit(0 if failures == 0 else 1)
 
 func _check_disk_save() -> void:
@@ -82,13 +82,13 @@ func _check_disk_save() -> void:
 	var path := "user://probe_%d_%d.json" % [OS.get_process_id(),Time.get_ticks_usec()]
 	var first := SaveStore.new(true,path)
 	first.commit(first.journal.begin_campaign())
-	first.commit(first.journal.record_clear("t1",4))
+	first.commit(first.journal.record_clear("1-1",4))
 	first.commit(first.journal.discover(10))
 	first.commit(first.journal.set_muted(true))
 	_check(FileAccess.file_exists(path), "Desktop save missing")
 	var restored := SaveStore.new(true,path)
 	_check(restored.data == first.data and restored.collected(10) and restored.collected(14)
-		and restored.continue_stage() == "t2" and restored.data.muted, "Desktop save round trip")
+		and restored.continue_stage() == "1-2" and restored.data.muted, "Desktop save round trip")
 	var legacy: String = restored.journal.encode().replace('"gold":0,', "")
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(legacy)
@@ -96,7 +96,7 @@ func _check_disk_save() -> void:
 	var upgraded := SaveStore.new(true,path)
 	_check(upgraded.data.gold == 0 and upgraded.collected(10), "Legacy profile lost collection")
 	var bridge: RefCounted = ClassDB.instantiate("OrchardBridge")
-	bridge.start_level("t2")
+	bridge.start_level("1-2")
 	bridge.start_battle()
 	for i in 850:
 		bridge.advance(0.25)
@@ -185,7 +185,7 @@ func _check_green_input(game: Node) -> void:
 	for event in events:
 		game._effect(event)
 	await process_frame
-	game._restart("t1")
+	game._restart("1-1")
 	game.next_button.pressed.emit()
 	for i in 3:
 		bridge.advance(0.25)
@@ -212,13 +212,13 @@ func _t1_cuts(bridge: RefCounted, state: Dictionary) -> void:
 				break
 
 func _check_campaign(game: Node) -> void:
-	game._restart("t1")
+	game._restart("1-1")
 	game.next_button.pressed.emit()
 	var bridge: RefCounted = game.bridge
 
 	var saw_warning := false
-	for level in ["t1", "t2"]:
-		if level == "t2":
+	for level in ["1-1", "1-2","1-3"]:
+		if level != "1-1":
 			_check(game.model.stage == "Prep" and game.companion_button.visible, "T2 companion selection")
 			game.next_button.pressed.emit()
 		var state: Dictionary
@@ -236,7 +236,7 @@ func _check_campaign(game: Node) -> void:
 				game.audio.muted = true
 			if state.stage == "Result":
 				break
-			if level == "t1":
+			if level == "1-1":
 				_t1_cuts(bridge, state)
 			else:
 				for spec in [[2,1],[4,2],[1,1],[5,0],[3,1]]:
@@ -257,7 +257,7 @@ func _check_campaign(game: Node) -> void:
 		_check(game.save.data.clears.get(level,0) == game.model.protagonist.hp, "Best hearts in " + level)
 		game.next_button.pressed.emit()
 	_check(saw_warning, "Final-wave warning reached the HUD")
-	_check(game.model.level_id == "t3" and not game.model.grafting, "T2 to T3 cauldron")
+	_check(game.model.level_id == "1-4" and not game.model.grafting, "T2 to T3 cauldron")
 	game.next_button.pressed.emit()
 	bridge.plant_seed_card(3,2)
 	for frame in 650:
@@ -277,7 +277,7 @@ func _check_campaign(game: Node) -> void:
 	game._refresh_model()
 	_check(game.model.cauldron.fill == 100 and game.save.collected(15) and game.save.collected(3), "Cauldron unlocks")
 	game.next_button.pressed.emit()
-	_check(game.model.level_id == "t4" and game.model.grafting,"T4 crafting unlock")
+	_check(game.model.level_id == "1-5" and game.model.conveyor,"Bowling unlocked")
 
 func _check_grafts(game: Node) -> void:
 	var recipes := [[0,0,4],[1,1,5],[2,2,6],[3,3,7],[2,3,8],[0,2,9],[1,2,10],[1,3,11],[0,1,12],[0,3,13]]
@@ -310,7 +310,7 @@ func _check_grafts(game: Node) -> void:
 			_check(int(game.model.slots[1].kind) in [a,b], "Right-click split failed")
 			_drag(game, target,seed,button)
 			_check(game.model.slots[1] == null, "Return to seed tray failed")
-	game._restart("t4")
+	game._restart("1-9")
 	_check(game.model.slots.count(null)==5 and not game.bridge.equip_plant(1,2),"T4 prep is master-only")
 	game.lulucy_button.pressed.emit()
 	_check(game.model.lulucy and not game.model.hellhound.present,"Exclusive master")
@@ -338,7 +338,7 @@ func _check_grafts(game: Node) -> void:
 	_mouse_button(game,game._fruit_center(0),MOUSE_BUTTON_LEFT,false)
 	_check(game.model.slots[0].kind==12 and game.model.cores==0,"Graft consumes one core")
 	var records: Dictionary = game.save.data.clears.duplicate()
-	game.start_stage("t4",true)
+	game.start_stage("1-9",true)
 	game.lulucy_button.pressed.emit()
 	game.next_button.pressed.emit()
 	var tiers := {}
@@ -398,7 +398,7 @@ func _check_live_cargo(game: Node) -> void:
 		_check(carried, "Missing live passenger for recipe %d" % recipe[2])
 
 func _check_belt(game: Node) -> void:
-	game.start_stage("t5",true)
+	game.start_stage("1-10",true)
 	_check(game.model.conveyor and not game.model.can_configure and not game.bridge.equip_plant(1,0),"Conveyor has master-only setup")
 	game.lulucy_button.pressed.emit()
 	game.next_button.pressed.emit()
@@ -417,7 +417,7 @@ func _check_belt(game: Node) -> void:
 	_mouse_button(game,game._fruit_center(2),MOUSE_BUTTON_LEFT,false)
 
 func _check_defeat(game: Node) -> void:
-	game._restart("t2")
+	game._restart("1-2")
 	game.companion_button.pressed.emit()
 	game.next_button.pressed.emit()
 	for direct in [true, false]:

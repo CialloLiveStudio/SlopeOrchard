@@ -22,19 +22,13 @@ pub(super) enum Trick {
 
 impl Orchard {
     pub fn garden_enabled(&self) -> bool {
-        matches!(
-            self.level.id,
-            LevelId::T2 | LevelId::T3 | LevelId::T4 | LevelId::Sandbox
-        )
+        self.level.id != LevelId::T1 && !self.conveyor()
     }
     pub fn hybrid_craft_enabled(&self) -> bool {
         self.garden_enabled() && self.grafting_unlocked()
     }
     pub fn basket_enabled(&self) -> bool {
-        matches!(
-            self.level.id,
-            LevelId::T2 | LevelId::T3 | LevelId::T4 | LevelId::T5
-        )
+        !matches!(self.level.id, LevelId::T1 | LevelId::Sandbox)
     }
     pub fn result_gold_earned(&self) -> u32 {
         match self.phase {

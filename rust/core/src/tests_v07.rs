@@ -52,7 +52,9 @@ fn warmup_and_finale_follow_battle_time_even_on_an_empty_field() {
                     assert!(tick >= 65 * 120 + 264);
                 }
             }
-            if (65 * 120..65 * 120 + 264).contains(&tick) {
+            if id == LevelId::T4 && (22 * 120 - 264..22 * 120).contains(&tick) {
+                assert!(g.huge_wave_banner_ticks() > 0);
+            } else if (65 * 120..65 * 120 + 264).contains(&tick) {
                 assert_eq!(g.huge_wave_banner_ticks(), 65 * 120 + 264 - tick);
                 banner_frames += 1;
             } else {
@@ -141,7 +143,7 @@ fn openings_cards_and_progress_gates() {
         assert_eq!(g.hybrid_craft_enabled(), id == LevelId::T4);
     }
     let g = Orchard::with_progress(LevelId::T2, 0, true);
-    assert!(g.hybrid_craft_enabled() && g.seed_cards()[3].ready);
+    assert!(!g.hybrid_craft_enabled() && !g.seed_cards()[3].ready);
     let g = start(LevelId::T5);
     assert!(g.conveyor() && g.basket_enabled() && !g.garden_enabled() && !g.hybrid_craft_enabled());
 }

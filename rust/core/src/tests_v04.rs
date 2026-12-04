@@ -53,13 +53,7 @@ fn prep_battle_result_and_retries_enforce_command_permissions() {
         );
     }
     let mut game = Orchard::default();
-    for id in [
-        LevelId::T1,
-        LevelId::T2,
-        LevelId::T3,
-        LevelId::T4,
-        LevelId::T5,
-    ] {
+    for id in LevelId::SPRING {
         assert_eq!((game.level.id, game.phase), (id, Phase::Prep));
         assert!(game.start_battle());
         game.wave = game.level.waves.len();

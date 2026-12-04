@@ -179,7 +179,8 @@ impl Orchard {
                 continue;
             }
             let sticks = m.kind == MonsterKind::GreenSlime;
-            let swallows = m.lid_hp == 0 && (m.kind != MonsterKind::IronBoar || giant);
+            let swallows = m.lid_hp == 0
+                && (!matches!(m.kind, MonsterKind::IronBoar | MonsterKind::BoarKing) || giant);
             if body.kind == Katamari && !sticks {
                 if giant && m.lid_hp > 0 {
                     self.events.push_back(VfxEvent::ShieldLidBreak(m.pos));

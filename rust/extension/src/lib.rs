@@ -17,6 +17,7 @@ unsafe impl ExtensionLibrary for SlopeOrchardExtension {}
 struct OrchardBridge {
     orchard: Orchard,
     debt: f64,
+    replay: Option<slope_orchard_core::balance::Player>,
 }
 
 fn point(pos: Point) -> Value {
@@ -48,14 +49,7 @@ fn body_snapshot(body: &Body) -> Value {
 }
 
 fn level_key(id: LevelId) -> &'static str {
-    match id {
-        LevelId::T1 => "t1",
-        LevelId::T2 => "t2",
-        LevelId::T3 => "t3",
-        LevelId::T4 => "t4",
-        LevelId::T5 => "t5",
-        LevelId::Sandbox => "sandbox",
-    }
+    id.key()
 }
 
 fn hellhound_snapshot(orchard: &Orchard) -> Value {
@@ -91,6 +85,22 @@ fn hellhound_snapshot(orchard: &Orchard) -> Value {
 
 #[godot_api]
 impl OrchardBridge {
+    /// Drives ordinary player inputs for fixed-seed visual regression captures.
+    #[func]
+    fn advance_showcase(&mut self, ticks: u32) {
+        use slope_orchard_core::balance::{Player, Strategy};
+        let player = self
+            .replay
+            .get_or_insert_with(|| Player::new(Strategy::Skilled, 0));
+        for _ in 0..ticks.min(120) {
+            if self.orchard.phase != Phase::Battle {
+                break;
+            }
+            player.inputs(&mut self.orchard);
+            self.orchard.step();
+        }
+    }
+
     #[func]
     fn advance(&mut self, delta: f64) {
         if !delta.is_finite() || delta <= 0.0 {
@@ -223,7 +233,7 @@ impl OrchardBridge {
 
     #[func]
     fn next_level(&mut self) -> bool {
-        let advanced = self.orchard.level().id != LevelId::T4 && self.orchard.next_level();
+        let advanced = self.orchard.next_level();
         if advanced {
             self.debt = 0.0;
         }
@@ -244,11 +254,12 @@ impl OrchardBridge {
             "t4" => LevelId::T4,
             "t5" => LevelId::T5,
             "sandbox" => LevelId::Sandbox,
-            _ => return false,
+            key => match LevelId::SPRING.into_iter().find(|id| id.key() == key) {
+                Some(id) => id,
+                None => return false,
+            },
         };
-        if matches!(id, LevelId::T4 | LevelId::T5) && !alchemy {
-            return false;
-        }
+        self.replay = None;
         self.orchard = Orchard::with_progress(id, 0, alchemy);
         self.debt = 0.0;
         true
@@ -353,15 +364,15 @@ impl OrchardBridge {
                 Phase::Victory | Phase::Defeat => "Result", Phase::Sandbox => "Sandbox",
             },
             "preview": preview, "can_configure": orchard.can_configure(),
-            "plant_limit": orchard.plant_limit(), "next_level": level.next_level().filter(|next| *next != LevelId::T5).map(level_key),
+            "plant_limit": orchard.plant_limit(), "next_level": level.next_level().map(level_key),
             "available_plants": orchard.available_plants().iter().map(|k| *k as u8).collect::<Vec<_>>(),
             "grafting": orchard.grafting_unlocked(), "lulucy": orchard.master() == Some(slope_orchard_core::Master::Lulucy),
              "master":orchard.master().map(|m| match m {slope_orchard_core::Master::Hellhound => "Hellhound", slope_orchard_core::Master::Lulucy => "Lulucy"}),
             "stage_mode":if orchard.conveyor() {"Conveyor"} else {"StandardPrep"},
             "companion_slots": usize::from(level.companion.is_some()), "can_select_master": orchard.can_select_master(),
             "can_deploy_lulucy": orchard.can_deploy_lulucy(), "conveyor": orchard.conveyor(),
-            "cauldron": (level.id == LevelId::T3).then(||json!({"pos":point(slope_orchard_core::CAULDRON),"fill":orchard.cauldron_fill})),
-            "cards":orchard.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind as u8,"age":c.age})).collect::<Vec<_>>(),
+            "cauldron": (level.id == LevelId::T3).then(||json!({"pos":point(slope_orchard_core::CAULDRON),"fill":orchard.cauldron_fill,"brew_ticks":orchard.brew_ticks})),
+            "cards":orchard.cards.iter().map(|c|json!({"id":c.id,"kind":c.kind as u8,"age":c.age,"shears":c.shears})).collect::<Vec<_>>(),
             "level_id": level_key(state.level), "level_name": level.display_name,
             "huge_wave_banner_ticks": orchard.huge_wave_banner_ticks(), "wave": state.wave, "wave_count": level.waves.len(),
             "phase": state.phase as u8, "unlocked_slots": state.unlocked_slots,
@@ -413,6 +424,8 @@ impl OrchardBridge {
                 VfxEvent::FrogJump(p) => json!(["croak", point(p)]),
                 VfxEvent::BeeDown(p) => json!(["bee_down", point(p)]),
                 VfxEvent::FruitRuined(p, k) => json!(["ruined", point(p), k as u8]),
+                VfxEvent::HeavyHoof(p) => json!(["hoof", point(p)]),
+                VfxEvent::ShearsArrived => json!(["shears_card", [0, 0]]),
                 VfxEvent::CardArrived(k) => json!(["card", [0, 0], k as u8]),
                 VfxEvent::Synthesis(p, fruit) => json!(["synthesis", point(p), fruit as u8]),
                 VfxEvent::StickyRoll(p) => json!(["sticky_roll", point(p)]),

@@ -53,11 +53,12 @@ func settle(bridge: RefCounted, stage := "", surviving_hp := 0) -> void:
 
 func collected(id: int) -> bool:
 	# JSON.parse_string stores JSON numbers as floats. Array.has is type-sensitive.
-	return float(id) in data.fruits or float(id) in data.companions
+	return float(id) in data.fruits or float(id) in data.companions or float(id) in data.encounters
 
 func continue_stage() -> String:
-	for id in ["t1", "t2", "t3", "t4"]:
+	for i in range(1,11):
+		var id := "1-%d" % i
 		if not data.clears.has(id):
 			return id
-	return "t4"
+	return "1-10"
 

@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 
+from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
@@ -17,7 +18,7 @@ def main():
     points.update(ord(c) for c in (ROOT / "godot/project.godot").read_text(encoding="utf-8") if ord(c) >= 128)
     for folder in ("godot/scripts", "rust"):
         for path in (ROOT / folder).rglob("*"):
-            if path.is_file() and path.suffix in {".gd", ".rs", ".toml", ".uid"}:
+            if path.is_file() and path.suffix in {".gd", ".rs", ".toml"}:
                 points.update(ord(c) for c in path.read_text(encoding="utf-8-sig") if ord(c) >= 128)
     if args.source:
         with TTFont(args.source, fontNumber=0) as font:
@@ -26,6 +27,8 @@ def main():
             selection = subset.Subsetter()
             selection.populate(unicodes=points)
             selection.subset(font)
+            if "fvar" in font:
+                instantiateVariableFont(font, {"wght": 500}, inplace=True)
             font.save(DEST)
     with TTFont(DEST) as font:
         missing = [f"U+{n:04X}" for n in sorted(points - font.getBestCmap().keys())]

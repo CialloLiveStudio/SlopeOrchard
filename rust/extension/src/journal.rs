@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use slope_orchard_core::FruitKind;
 use std::collections::{BTreeMap, BTreeSet};
 
-const SAVED_STAGES: [&str; 5] = ["t1", "t2", "t3", "t4", "t5"];
+use slope_orchard_core::LevelId;
 const NOTES: [&str; 16] = [
     "直落砸击",
     "反弹撞击果架",
@@ -44,6 +44,7 @@ fn catalog() -> Vec<Value> {
     for (id, name) in [(14, "小黑"), (15, "露露西")] {
         entries.push(json!({"id":id,"name":name,"note":NOTES[id],"recipe":null}));
     }
+    entries.push(json!({"id":16,"name":"巨型铁甲野猪王","note":"厚甲抗推挤","recipe":null}));
     entries
 }
 
@@ -59,19 +60,22 @@ struct Save {
     clears: BTreeMap<String, u8>,
     fruits: BTreeSet<u8>,
     companions: BTreeSet<u8>,
+    #[serde(default)]
+    encounters: BTreeSet<u8>,
 }
 
 impl Default for Save {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             revision: 0,
             gold: 0,
             started: false,
             muted: false,
             clears: BTreeMap::new(),
-            fruits: (0..3).collect(),
+            fruits: [0].into_iter().collect(),
             companions: BTreeSet::new(),
+            encounters: BTreeSet::new(),
         }
     }
 }
@@ -79,31 +83,24 @@ impl Default for Save {
 impl Save {
     fn decode(raw: &str) -> Option<Self> {
         let mut save: Self = serde_json::from_str(raw).ok()?;
-        if save.version == 1 {
-            if save
-                .clears
-                .keys()
-                .any(|k| !["t1", "t2", "t5"].contains(&k.as_str()))
-            {
-                return None;
-            }
-            if let Some(best) = save.clears.remove("t5") {
-                save.clears.insert("t4".into(), best);
-            }
-            save.version = 2;
+        if !slope_orchard_core::journal::migrate_clears(&mut save.version, &mut save.clears) {
+            return None;
         }
-        (save.version == 2
-            && (0..3).all(|i| save.fruits.contains(&i))
+        (save.fruits.contains(&0)
             && save.fruits.iter().all(|&i| i < 14)
             && save.companions.iter().all(|i| [14, 15].contains(i))
+            && save.encounters.iter().all(|i| *i == 16)
             && save.clears.iter().all(|(k, hp)| {
-                SAVED_STAGES.contains(&k.as_str())
-                    && (1..=5).contains(hp)
-                    && (save.available(k)
-                        || (k == "t4" && save.clears.contains_key("t2"))
-                        || (k == "t5"
-                            && save.clears.contains_key("t3")
-                            && save.clears.contains_key("t4")))
+                let reachable = LevelId::SPRING
+                    .iter()
+                    .position(|id| id.key() == k)
+                    .is_some_and(|i| {
+                        i == 0
+                            || save.clears.contains_key(LevelId::SPRING[i - 1].key())
+                            || (matches!(k.as_str(), "1-4" | "1-9")
+                                && save.clears.contains_key("1-2"))
+                    });
+                reachable && (1..=5).contains(hp)
             }))
         .then_some(save)
     }
@@ -115,13 +112,14 @@ impl Save {
     }
 
     fn available(&self, stage: &str) -> bool {
-        match stage {
-            "t1" => true,
-            "t2" => self.clears.contains_key("t1"),
-            "t3" => self.clears.contains_key("t2"),
-            "t4" => self.clears.contains_key("t3"),
-            _ => false,
-        }
+        LevelId::SPRING
+            .iter()
+            .position(|id| id.key() == stage)
+            .is_some_and(|i| {
+                i == 0
+                    || self.clears.contains_key(stage)
+                    || self.clears.contains_key(LevelId::SPRING[i - 1].key())
+            })
     }
 
     fn clear(&mut self, stage: &str, hp: u8) -> bool {
@@ -132,8 +130,10 @@ impl Save {
         let improved = hp > *best;
         *best = (*best).max(hp);
         let recruited = match stage {
-            "t1" => self.companions.insert(14),
-            "t3" => self.companions.insert(15) | self.fruits.insert(3),
+            "1-1" => self.companions.insert(14) | self.fruits.insert(1),
+            "1-2" => self.fruits.insert(2),
+            "1-3" => self.fruits.insert(3),
+            "1-4" => self.companions.insert(15) | self.fruits.insert(3),
             _ => false,
         };
         improved || recruited
@@ -191,6 +191,7 @@ impl OrchardJournal {
         let changed = match id {
             4..=13 => self.state.fruits.insert(id),
             14..=15 => self.state.companions.insert(id),
+            16 => self.state.encounters.insert(id),
             _ => false,
         };
         self.changed(changed)
@@ -227,7 +228,7 @@ mod tests {
     #[test]
     fn catalog_matches_sprite_ids_and_recipes() {
         let entries = catalog();
-        assert_eq!(entries.len(), 16);
+        assert_eq!(entries.len(), 17);
         for (i, entry) in entries.iter().enumerate() {
             assert_eq!(entry["id"], i);
             assert!(entry["note"].as_str().unwrap().chars().count() <= 14);
@@ -243,12 +244,12 @@ mod tests {
     #[test]
     fn campaign_keeps_best_and_requires_predecessor() {
         let mut save = Save::default();
-        assert!(!save.clear("t2", 4));
-        assert!(save.clear("t1", 3));
-        assert!(!save.clear("t1", 2));
-        assert!(save.clear("t1", 5));
-        assert!(save.clear("t2", 1) && save.available("t3") && !save.available("t4"));
-        assert_eq!(save.clears["t1"], 5);
+        assert!(!save.clear("1-2", 4));
+        assert!(save.clear("1-1", 3));
+        assert!(!save.clear("1-1", 2));
+        assert!(save.clear("1-1", 5));
+        assert!(save.clear("1-2", 1) && save.available("1-3") && !save.available("1-9"));
+        assert_eq!(save.clears["1-1"], 5);
         assert!(save.companions.contains(&14));
     }
 
@@ -256,30 +257,34 @@ mod tests {
     fn migrates_legacy_finale_without_clearing_new_stages() {
         let raw = r#"{"version":1,"revision":9,"started":true,"muted":true,"clears":{"t1":5,"t2":3,"t5":2},"fruits":[0,1,2,3,8,11],"companions":[14,15]}"#;
         let mut save = Save::decode(raw).unwrap();
-        assert_eq!((save.version, save.revision, save.clears["t4"]), (2, 9, 2));
+        assert_eq!((save.version, save.revision, save.clears["1-9"]), (3, 9, 2));
         assert!(
             save.muted
                 && save.fruits.contains(&11)
-                && save.available("t3")
-                && !save.available("t5")
+                && save.available("1-3")
+                && save.available("1-10")
         );
-        assert!(save.clear("t3", 4) && !save.available("t5"));
+        assert!(save.clear("1-3", 4) && save.available("1-10"));
         assert_eq!(
             Save::decode(&serde_json::to_string(&save).unwrap()).as_ref(),
             Some(&save)
         );
-        // Version 2 could record both the cauldron and the conveyor finale.
-        save.clears.insert("t5".into(), 3);
-        assert_eq!(
-            Save::decode(&serde_json::to_string(&save).unwrap()),
-            Some(save)
-        );
+        let old = r#"{"version":2,"gold":213,"revision":18,"started":true,"muted":false,"clears":{"t1":5,"t2":4,"t3":3,"t4":2,"t5":1},"fruits":[0,1,2,3,8],"companions":[14,15]}"#;
+        let migrated = Save::decode(old).unwrap();
+        assert_eq!(migrated.gold, 213);
+        for (i, key) in ["1-1", "1-2", "1-4", "1-9", "1-10"].iter().enumerate() {
+            assert_eq!(migrated.clears[*key], 5 - i as u8);
+        }
+        assert!(!migrated.clears.contains_key("1-3"));
         let mut fresh = Save::default();
-        fresh.clear("t1", 4);
-        fresh.clear("t2", 3);
+        fresh.clear("1-1", 4);
+        fresh.clear("1-2", 3);
         assert!(!fresh.fruits.contains(&3) && !fresh.companions.contains(&15));
         assert!(
-            fresh.clear("t3", 1) && fresh.fruits.contains(&3) && fresh.companions.contains(&15)
+            fresh.clear("1-3", 1)
+                && fresh.clear("1-4", 1)
+                && fresh.fruits.contains(&3)
+                && fresh.companions.contains(&15)
         );
     }
 
@@ -312,14 +317,15 @@ mod tests {
     #[test]
     fn profile_round_trip_and_reject_invalid_data() {
         let mut save = Save::default();
-        assert_eq!(save.fruits, (0..3).collect());
+        assert_eq!(save.fruits, [0].into_iter().collect());
         save.muted = true;
         save.fruits.insert(11);
-        save.clear("t1", 4);
+        save.clear("1-1", 4);
         let raw = serde_json::to_string(&save).unwrap();
         assert_eq!(Save::decode(&raw), Some(save));
-        assert!(Save::decode(&raw.replace("\"version\":2", "\"version\":3")).is_none());
-        assert!(Save::decode(&raw.replace("\"t1\":4", "\"t5\":4")).is_none());
+        assert!(Save::decode(&raw.replace("\"version\":3", "\"version\":4")).is_none());
+        assert!(Save::decode(&raw.replace("\"1-1\":4", "\"bogus\":4")).is_none());
+        assert!(Save::decode(&raw.replace("\"1-1\":4", "\"1-10\":4")).is_none());
         assert!(Save::decode("{").is_none());
     }
 }

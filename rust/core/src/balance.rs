@@ -14,6 +14,7 @@ pub enum Strategy {
     Idle,
     StarterOnly,
     BaseOnly,
+    RollOnly,
     Casual,
     Greedy,
     Skilled,
@@ -39,6 +40,7 @@ impl Strategy {
         match self {
             Self::Idle => "Idle",
             Self::StarterOnly => "Starter-Only",
+            Self::RollOnly => "Roll-Only",
             Self::BaseOnly => "Base-Fruit-Only",
             Self::Casual => "Casual",
             Self::Greedy => "Greedy-Harvest",
@@ -54,7 +56,7 @@ pub struct Config {
     pub strategy: Strategy,
 }
 
-pub const CONFIGS: [Config; 15] = [
+pub const CONFIGS: [Config; 33] = [
     Config {
         level: LevelId::T1,
         strategy: Strategy::Casual,
@@ -80,12 +82,76 @@ pub const CONFIGS: [Config; 15] = [
         strategy: Strategy::Skilled,
     },
     Config {
+        level: LevelId::Heavy,
+        strategy: Strategy::Idle,
+    },
+    Config {
+        level: LevelId::Heavy,
+        strategy: Strategy::StarterOnly,
+    },
+    Config {
+        level: LevelId::Heavy,
+        strategy: Strategy::Casual,
+    },
+    Config {
+        level: LevelId::Heavy,
+        strategy: Strategy::Skilled,
+    },
+    Config {
         level: LevelId::T3,
         strategy: Strategy::Casual,
     },
     Config {
         level: LevelId::T3,
         strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::Bowling,
+        strategy: Strategy::Idle,
+    },
+    Config {
+        level: LevelId::Bowling,
+        strategy: Strategy::Casual,
+    },
+    Config {
+        level: LevelId::Bowling,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::Playground,
+        strategy: Strategy::Idle,
+    },
+    Config {
+        level: LevelId::Playground,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::Playground,
+        strategy: Strategy::Lulucy,
+    },
+    Config {
+        level: LevelId::Frogs,
+        strategy: Strategy::RollOnly,
+    },
+    Config {
+        level: LevelId::Frogs,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::Frogs,
+        strategy: Strategy::Lulucy,
+    },
+    Config {
+        level: LevelId::Bees,
+        strategy: Strategy::Idle,
+    },
+    Config {
+        level: LevelId::Bees,
+        strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::Bees,
+        strategy: Strategy::Lulucy,
     },
     Config {
         level: LevelId::T4,
@@ -113,12 +179,22 @@ pub const CONFIGS: [Config; 15] = [
     },
     Config {
         level: LevelId::T5,
+        strategy: Strategy::Idle,
+    },
+    Config {
+        level: LevelId::T5,
         strategy: Strategy::Skilled,
+    },
+    Config {
+        level: LevelId::T5,
+        strategy: Strategy::Lulucy,
     },
 ];
 #[derive(Debug, Clone, Copy)]
 pub struct Outcome {
     pub seed: u64,
+    pub elapsed: u32,
+    pub feeds: u32,
     pub first_enemy_tick: Option<u32>,
     pub first_threat_tick: Option<u32>,
     pub plants_at_20: Option<usize>,
@@ -138,15 +214,18 @@ pub fn meets_target(level: LevelId, strategy: Strategy, rate: f32, hp: f32, gold
     use LevelId::*;
     use Strategy::*;
     match (level, strategy) {
-        (T2 | T4, Idle | StarterOnly) => rate == 0.,
-        (T1, Casual | Skilled) => rate == 100.,
-        (T2, Casual) => rate >= 70.,
+        (_, Idle | StarterOnly) => rate == 0.,
+        (T1, Casual | Skilled) => rate >= 95.,
+        (T2 | Heavy | Bowling, Casual) => rate >= 85.,
         (T3, Casual) => rate >= 85.,
-        (T2 | T3, Skilled) => rate >= 95.,
-        (T4, BaseOnly) => rate <= 45.,
-        (T4, Skilled | Lulucy) => rate >= 85. && (2.8..=4.5).contains(&hp),
-        (T4, Greedy) => gold >= 60.,
-        (T5, Skilled) => rate >= 90.,
+        (T2 | Heavy | Bowling | T3, Skilled) => rate >= 95.,
+        (T4, BaseOnly) => rate <= 25.,
+        (T4, Skilled | Lulucy) => rate >= 85. && (2.4..=4.5).contains(&hp),
+        (T4, Greedy) => rate >= 80. && gold >= 200.,
+        (T5, Skilled | Lulucy) => rate >= 85. && (2.2..=4.6).contains(&hp),
+        (Playground, Skilled | Lulucy) => rate >= 95.,
+        (Frogs | Bees, Skilled | Lulucy) => rate >= 90.,
+        (Frogs, RollOnly) => rate <= 35.,
         _ => true,
     }
 }
@@ -159,7 +238,7 @@ enum Gesture {
     Chime,
 }
 
-struct Player {
+pub struct Player {
     pending: std::collections::VecDeque<(u32, Gesture)>,
     strategy: Strategy,
     random: u64,
@@ -170,6 +249,26 @@ struct Player {
 }
 
 impl Player {
+    pub fn new(strategy: Strategy, seed: u64) -> Self {
+        Self {
+            strategy,
+            pending: Default::default(),
+            random: seed ^ 0x6cedf7,
+            withered: [false; 6],
+            replants: 0,
+            grafts: 0,
+            casual_delay: [None; crate::SLOTS.len()],
+        }
+    }
+    pub fn inputs(&mut self, orchard: &mut Orchard) {
+        let tick = orchard.elapsed;
+        self.execute(orchard);
+        if tick >= self.strategy.reaction_ticks()
+            && (tick - self.strategy.reaction_ticks()) % self.strategy.decision_period() == 0
+        {
+            self.act(orchard);
+        }
+    }
     fn react(&mut self, orchard: &Orchard, gesture: Gesture) {
         self.pending
             .push_back((orchard.elapsed + self.strategy.reaction_ticks(), gesture));
@@ -217,8 +316,20 @@ impl Player {
         if self.strategy == Strategy::Idle {
             return;
         }
+        if self.strategy == Strategy::RollOnly {
+            for i in 0..SLOTS.len() {
+                if orchard.slots[i].is_none() {
+                    orchard.plant_seed_card(BowlingPumpkin, i);
+                }
+                if matches!(orchard.slots[i], Some(SlotItem::Fruit(f)) if f.kind == BowlingPumpkin && f.stage()!=Stage::Small)
+                {
+                    self.react(orchard, Gesture::Cut(i, 0.));
+                }
+            }
+            return;
+        }
         if orchard.garden_enabled() && self.strategy != Strategy::StarterOnly {
-            if orchard.level.id == LevelId::T4 {
+            if matches!(orchard.level.id, LevelId::Bees | LevelId::T4) {
                 orchard.equip_chime(3);
                 if matches!(orchard.slots[3], Some(SlotItem::Chime { cooldown: 0 }))
                     && orchard
@@ -231,14 +342,19 @@ impl Player {
                     self.react(orchard, Gesture::Chime);
                 }
             }
-            let berry = if orchard.level.id == LevelId::T2 {
+            let berry = if matches!(orchard.level.id, LevelId::T2 | LevelId::Heavy) {
                 BounceMelon
             } else {
                 SlimeBerry
             };
+            let (center, downhill) = match (orchard.level.id, self.strategy) {
+                (LevelId::T2, _) => (BounceMelon, BounceMelon),
+                (LevelId::T3, Strategy::Skilled) => (BowlingPumpkin, SlimeBerry),
+                _ => (berry, BowlingPumpkin),
+            };
             for (slot, kind) in [
-                (2, berry),
-                (4, BowlingPumpkin),
+                (2, center),
+                (4, downhill),
                 (1, BounceMelon),
                 (5, RedApple),
                 (3, BounceMelon),
@@ -274,7 +390,16 @@ impl Player {
             {
                 self.react(orchard, Gesture::Chime);
             }
-            if let Some(card) = orchard.cards.first().copied() {
+            if let Some(tool) = orchard.cards.iter().find(|c| c.shears).copied() {
+                if let Some(i) = orchard
+                    .slots
+                    .iter()
+                    .position(|s| matches!(s,Some(SlotItem::Fruit(f)) if f.stage()==Stage::Small))
+                {
+                    orchard.plant_card(tool.id, i);
+                }
+            }
+            if let Some(card) = orchard.cards.iter().find(|c| !c.shears).copied() {
                 if let Some(slot) = [4, 2, 5, 1, 0, 3]
                     .into_iter()
                     .find(|&i| orchard.slots[i].is_none())
@@ -286,6 +411,9 @@ impl Player {
         if orchard.level.id == LevelId::T3 {
             if let Some(SlotItem::Fruit(fruit)) = orchard.slots[2] {
                 if fruit.stage() == Stage::Giant
+                    || ((orchard.cauldron_fill >= 90
+                        || orchard.monsters.iter().any(|m| m.pos.x < SLOTS[2]))
+                        && fruit.stage() == Stage::Mature)
                     || (self.strategy == Strategy::Casual
                         && fruit.stage() == Stage::Mature
                         && fruit.age >= fruit.mature_ticks() + 45)
@@ -340,7 +468,9 @@ impl Player {
                 (x - SLOTS[slot]).abs() < 11.
             });
             if approaching
-                || (ready && fruit.kind != RedApple)
+                || (ready
+                    && fruit.kind != RedApple
+                    && (orchard.level.id != LevelId::Bowling || fruit.stage() == Stage::Giant))
                 || (nearby_threat && fruit.stage() == Stage::Giant)
             {
                 self.react(orchard, Gesture::Cut(slot, 0.));
@@ -559,31 +689,19 @@ fn shot_value(orchard: &Orchard, fruit: Fruit, origin: Point, velocity: Point) -
 pub fn run(config: Config, seed: u64) -> Outcome {
     let alchemy = matches!(config.level, LevelId::T4 | LevelId::T5);
     let mut orchard = Orchard::with_progress(config.level, seed, alchemy);
-    let mut player = Player {
-        strategy: config.strategy,
-        pending: Default::default(),
-        random: seed ^ 0x6cedf7,
-        withered: [false; 6],
-        replants: 0,
-        grafts: 0,
-        casual_delay: [None; crate::SLOTS.len()],
-    };
+    let mut player = Player::new(config.strategy, seed);
     if config.strategy == Strategy::Lulucy {
         assert!(orchard.set_lulucy(true));
     }
     assert!(orchard.start_battle());
     let mut plants_at_20 = None;
-    for tick in 0..TICK_LIMIT {
+    let mut feeds = 0;
+    for _ in 0..TICK_LIMIT {
         match orchard.phase {
             Phase::Victory | Phase::Defeat => break,
             _ => {}
         }
-        player.execute(&mut orchard);
-        if tick >= config.strategy.reaction_ticks()
-            && (tick - config.strategy.reaction_ticks()) % config.strategy.decision_period() == 0
-        {
-            player.act(&mut orchard);
-        }
+        player.inputs(&mut orchard);
         assert!(!(orchard.master() == Some(crate::Master::Lulucy) && orchard.hound().is_some()));
         orchard.step();
         if orchard.elapsed == 20 * 120 {
@@ -596,6 +714,9 @@ pub fn run(config: Config, seed: u64) -> Outcome {
             );
         }
         for e in orchard.events.drain(..) {
+            if matches!(e, crate::VfxEvent::CauldronFeed(_, _, 1.., _)) {
+                feeds += 1;
+            }
             if let crate::VfxEvent::VineWithered(pos) = e {
                 if let Some(slot) = SLOTS.iter().position(|x| (x - pos.x).abs() < 20.) {
                     player.withered[slot] = true;
@@ -604,11 +725,13 @@ pub fn run(config: Config, seed: u64) -> Outcome {
         }
     }
     Outcome {
+        elapsed: orchard.elapsed,
+        feeds,
         seed,
         first_enemy_tick: orchard.stats.first_enemy_tick,
         first_threat_tick: orchard.stats.first_threat_tick,
         plants_at_20,
-        gold: orchard.stage_gold,
+        gold: orchard.result_gold_earned(),
         replants: player.replants,
         grafts: player.grafts,
         phase: orchard.phase,
@@ -632,24 +755,24 @@ mod tests {
         use LevelId::*;
         use Strategy::*;
         for (level, strategy, min) in [
-            (T1, Casual, 100.),
-            (T1, Skilled, 100.),
-            (T2, Casual, 70.),
+            (T1, Casual, 95.),
+            (T1, Skilled, 95.),
+            (T2, Casual, 85.),
             (T2, Skilled, 95.),
             (T3, Casual, 85.),
             (T3, Skilled, 95.),
             (T4, Skilled, 85.),
             (T4, Lulucy, 85.),
-            (T5, Skilled, 90.),
+            (T5, Skilled, 85.),
         ] {
             assert!(meets_target(level, strategy, min, 4., 0.));
             assert!(!meets_target(level, strategy, min - 0.001, 4., 0.));
         }
         assert!(!meets_target(T4, Skilled, 100., 5., 0.));
-        assert!(meets_target(T4, BaseOnly, 45., 0., 0.));
-        assert!(!meets_target(T4, BaseOnly, 45.001, 0., 0.));
-        assert!(meets_target(T4, Greedy, 100., 3., 60.));
-        assert!(!meets_target(T4, Greedy, 100., 3., 59.999));
+        assert!(meets_target(T4, BaseOnly, 25., 0., 0.));
+        assert!(!meets_target(T4, BaseOnly, 25.001, 0., 0.));
+        assert!(meets_target(T4, Greedy, 100., 3., 200.));
+        assert!(!meets_target(T4, Greedy, 100., 3., 199.999));
         for level in [T2, T4] {
             for strategy in [Idle, StarterOnly] {
                 assert!(meets_target(level, strategy, 0., 0., 0.));

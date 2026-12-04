@@ -14,6 +14,7 @@ pub struct ConveyorCard {
     pub id: u32,
     pub kind: FruitKind,
     pub age: u32,
+    pub shears: bool,
 }
 
 use FruitKind::*;
@@ -48,7 +49,7 @@ impl Orchard {
     }
     pub fn can_deploy_lulucy(&self) -> bool {
         (self.alchemy || self.level.id == LevelId::Sandbox)
-            && !matches!(self.level.id, LevelId::T1 | LevelId::T2 | LevelId::T3)
+            && (self.level.id.late() || self.level.id == LevelId::Sandbox)
     }
     pub fn available_plants(&self) -> &'static [FruitKind] {
         if self.grafting_unlocked() {
@@ -76,9 +77,23 @@ impl Orchard {
             return;
         }
         let id = self.dispatch_count;
-        let kind = DISPATCH[id as usize % DISPATCH.len()];
-        self.cards.push(ConveyorCard { id, kind, age: 0 });
-        self.events.push_back(VfxEvent::CardArrived(kind));
+        let kind = if self.level.id == LevelId::Bowling {
+            [BowlingPumpkin, Pinata, Katamari, ArmoredPumpkin][id as usize % 4]
+        } else {
+            DISPATCH[(id as usize + (self.wave - 1) * 3) % DISPATCH.len()]
+        };
+        let shears = id % 19 == 18 && !self.cards.iter().any(|card| card.shears);
+        self.cards.push(ConveyorCard {
+            id,
+            kind,
+            age: 0,
+            shears,
+        });
+        self.events.push_back(if shears {
+            VfxEvent::ShearsArrived
+        } else {
+            VfxEvent::CardArrived(kind)
+        });
         self.dispatch_count += 1;
         self.dispatch_tick = 107;
     }
@@ -88,7 +103,7 @@ impl Orchard {
         let SlotItem::Fruit(fruit) = (*self.slots.get(slot)?)? else {
             return None;
         };
-        if !self.alchemy {
+        if card.shears || !self.alchemy {
             return None;
         }
         fruit.kind.combine(card.kind)
@@ -100,6 +115,16 @@ impl Orchard {
         let Some(i) = self.cards.iter().position(|c| c.id == id) else {
             return false;
         };
+        if self.cards[i].shears {
+            if !matches!(self.slots[slot], Some(SlotItem::Fruit(_))) {
+                return false;
+            }
+            self.slots[slot] = None;
+            self.cards.remove(i);
+            self.events
+                .push_back(VfxEvent::VineSheared(self.slot_snapshot(slot).fruit_center));
+            return true;
+        }
         let kind = if self.slots[slot].is_none() {
             self.cards[i].kind
         } else if let Some(recipe) = self.card_recipe(id, slot) {
@@ -137,16 +162,27 @@ impl Orchard {
         if (x - CAULDRON.x).abs() > 18. {
             return false;
         }
+        if self.brew_ticks > 0 {
+            body.home_run = false;
+            body.basket_return = false;
+            body.pos.y = CAULDRON.y - 1.;
+            body.velocity.y = -55.;
+            body.velocity.x = if x < CAULDRON.x { -65. } else { 65. };
+            return false;
+        }
         let berry = body.kind == SlimeBerry;
         let base = match body.stage {
             Stage::Small => 0,
-            Stage::Mature if berry => 4,
-            Stage::Mature => 3,
-            Stage::Giant if berry => 7,
-            Stage::Giant => 6,
+            Stage::Mature if berry => 14,
+            Stage::Mature => 10,
+            Stage::Giant if berry => 26,
+            Stage::Giant => 20,
         };
         let bonus = base > 0 && body.home_run;
-        let gain = base + if bonus { 2 } else { 0 };
+        let gain = base + if bonus { 5 } else { 0 };
+        if base > 0 {
+            self.brew_ticks = 300;
+        }
         if body.home_run {
             self.trick(Trick::Bat);
         }
